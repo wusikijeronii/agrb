@@ -9,6 +9,8 @@ namespace agrb
         vk::ImageMemoryBarrier barrier{};
         barrier.setOldLayout(old_layout)
             .setNewLayout(new_layout)
+            .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+            .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
             .setImage(image)
             .setSubresourceRange({vk::ImageAspectFlagBits::eColor, 0, mipLevels, 0, 1});
         vk::PipelineStageFlagBits src_stage = vk::PipelineStageFlagBits::eTopOfPipe;
@@ -43,9 +45,8 @@ namespace agrb
                 dst_stage = vk::PipelineStageFlagBits::eTransfer;
                 break;
             case vk::ImageLayout::eTransferSrcOptimal:
-                barrier.setSrcAccessMask(vk::AccessFlagBits::eTransferRead);
-                src_stage = vk::PipelineStageFlagBits::eTransfer;
-                dst_stage = vk::PipelineStageFlagBits::eHost;
+                barrier.setDstAccessMask(vk::AccessFlagBits::eTransferRead);
+                dst_stage = vk::PipelineStageFlagBits::eTransfer;
                 break;
             case vk::ImageLayout::eColorAttachmentOptimal:
                 barrier.setDstAccessMask(vk::AccessFlagBits::eColorAttachmentWrite);
@@ -53,7 +54,6 @@ namespace agrb
                 break;
             case vk::ImageLayout::eReadOnlyOptimal:
             case vk::ImageLayout::eShaderReadOnlyOptimal:
-                barrier.setSrcAccessMask(vk::AccessFlagBits::eTransferWrite);
                 barrier.setDstAccessMask(vk::AccessFlagBits::eShaderRead);
                 dst_stage = vk::PipelineStageFlagBits::eFragmentShader;
                 break;

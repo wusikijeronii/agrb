@@ -9,12 +9,13 @@ namespace agrb
         vk::Image image;
         vk::ImageView image_view;
         vk::Sampler sampler;
-        VmaAllocation allocation;
+        VmaAllocation allocation{};
         vk::Format format;
         vk::DeviceSize size;
         vk::Extent3D image_extent;
         u32 array_layers = 1;
-        u32 mip_levels;
+        u32 mip_levels = 1;
+        bool mutable_format = false;
     };
 
     inline void swap(texture &a, texture &b)
@@ -25,6 +26,8 @@ namespace agrb
         std::swap(a.allocation, b.allocation);
         std::swap(a.mip_levels, b.mip_levels);
         std::swap(a.format, b.format);
+        std::swap(a.array_layers, b.array_layers);
+        std::swap(a.mutable_format, b.mutable_format);
         std::swap(a.size, b.size);
         std::swap(a.image_extent, b.image_extent);
     }
@@ -32,6 +35,9 @@ namespace agrb
     AGRB_EXPORT VmaMemoryUsage get_texture_memory_usage(vk::ImageCreateInfo image_info, device &device,
                                                         vk::PhysicalDeviceMemoryProperties memory_properties);
     AGRB_EXPORT bool create_texture_image_info(texture &texture, const vk::Buffer &buffer, device &device);
+    // Make an additional sampling view for a compatible RGBA8 format. For mipmapped inputs,
+    // the returned texture owns a separately filtered mip chain. Destroy it with destroy_texture().
+    AGRB_EXPORT bool create_rgba8_sampling_variant(const texture &source, texture &out, vk::Format format, device &device);
     AGRB_EXPORT void generate_texture_mipmaps(single_time_exec &exec, texture &texture);
     AGRB_EXPORT bool allocate_texture(texture &texture, vk::ImageViewType image_type, void *pixels, device &device);
     AGRB_EXPORT bool upload_texture_subimage(texture &texture, void *pixels, vk::DeviceSize size, vk::Extent3D extent,
@@ -41,6 +47,6 @@ namespace agrb
     {
         if (texture.sampler) device.vk_device.destroySampler(texture.sampler, nullptr, device.loader);
         if (texture.image_view) device.vk_device.destroyImageView(texture.image_view, nullptr, device.loader);
-        vmaDestroyImage(device.allocator, texture.image, texture.allocation);
+        if (texture.image) vmaDestroyImage(device.allocator, texture.image, texture.allocation);
     }
 } // namespace agrb

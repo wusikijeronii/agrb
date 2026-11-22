@@ -8,6 +8,7 @@ namespace agrb
     bool create_texture_image_info(texture &texture, agrb::device &device)
     {
         vk::ImageCreateInfo image_info{};
+        if (texture.mutable_format) image_info.flags |= vk::ImageCreateFlagBits::eMutableFormat;
         image_info.setImageType(vk::ImageType::e2D)
             .setFormat(texture.format)
             .setExtent(texture.image_extent)
@@ -154,6 +155,51 @@ namespace agrb
         texture.image_view = device.vk_device.createImageView(image_view_create_info, nullptr, device.loader);
 
         if (!create_sampler(texture, device)) return false;
+        return true;
+    }
+
+    bool create_rgba8_sampling_variant(const texture &source, texture &out, vk::Format format, device &device)
+    {
+        const bool compatible = (source.format == vk::Format::eR8G8B8A8Srgb && format == vk::Format::eR8G8B8A8Unorm) ||
+                                (source.format == vk::Format::eR8G8B8A8Unorm && format == vk::Format::eR8G8B8A8Srgb);
+        if (!compatible || source.array_layers != 1 || !source.image || out.image_view || out.image) return false;
+        texture variant{};
+        variant.format = format;
+        variant.image_extent = source.image_extent;
+        variant.mip_levels = source.mip_levels;
+        variant.size = source.size;
+        vk::Image image = source.image;
+        if (source.mip_levels > 1 || !source.mutable_format)
+        {
+            if (!create_texture_image_info(variant, device)) return false;
+            image = variant.image;
+            single_time_exec exec(device);
+            transition_image_layout(exec, source.image, vk::ImageLayout::eShaderReadOnlyOptimal,
+                                    vk::ImageLayout::eTransferSrcOptimal, 1);
+            transition_image_layout(exec, image, vk::ImageLayout::eUndefined,
+                                    vk::ImageLayout::eTransferDstOptimal, variant.mip_levels);
+            vk::ImageCopy region{};
+            region.srcSubresource = region.dstSubresource = vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, 0, 0, 1);
+            region.extent = source.image_extent;
+            exec.command_buffer.copyImage(source.image, vk::ImageLayout::eTransferSrcOptimal, image,
+                                          vk::ImageLayout::eTransferDstOptimal, 1, &region, exec.loader);
+            transition_image_layout(exec, source.image, vk::ImageLayout::eTransferSrcOptimal,
+                                    vk::ImageLayout::eShaderReadOnlyOptimal, 1);
+            generate_texture_mipmaps(exec, variant);
+            if (exec.end() != vk::Result::eSuccess)
+            {
+                destroy_texture(variant, device);
+                return false;
+            }
+        }
+        vk::ImageViewCreateInfo info({}, image, vk::ImageViewType::e2D, format, {},
+                                     {vk::ImageAspectFlagBits::eColor, 0, variant.mip_levels, 0, 1});
+        if (device.vk_device.createImageView(&info, nullptr, &variant.image_view, device.loader) != vk::Result::eSuccess)
+        {
+            destroy_texture(variant, device);
+            return false;
+        }
+        out = variant;
         return true;
     }
 
