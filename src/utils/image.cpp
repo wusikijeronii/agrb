@@ -3,7 +3,7 @@
 namespace agrb
 {
     void transition_image_layout(single_time_exec &exec, vk::Image image, vk::ImageLayout old_layout,
-                                 vk::ImageLayout new_layout, u32 mipLevels)
+                                 vk::ImageLayout new_layout, u32 mipLevels, u32 layers)
     {
 
         vk::ImageMemoryBarrier barrier{};
@@ -12,7 +12,7 @@ namespace agrb
             .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
             .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
             .setImage(image)
-            .setSubresourceRange({vk::ImageAspectFlagBits::eColor, 0, mipLevels, 0, 1});
+            .setSubresourceRange({vk::ImageAspectFlagBits::eColor, 0, mipLevels, 0, layers});
         vk::PipelineStageFlagBits src_stage = vk::PipelineStageFlagBits::eTopOfPipe;
         vk::PipelineStageFlagBits dst_stage = vk::PipelineStageFlagBits::eTopOfPipe;
 
