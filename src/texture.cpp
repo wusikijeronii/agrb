@@ -158,6 +158,68 @@ namespace agrb
         return true;
     }
 
+    bool allocate_float16_mip_chain(texture &out, vk::Extent2D extent, u32 levels, vk::Format format,
+                                    std::span<const char> pixels, vk::SamplerAddressMode address_u, device &device)
+    {
+        if (out.image || out.image_view || out.sampler || !extent.width || !extent.height || !levels) return false;
+        const u32 bytes = format == vk::Format::eR16G16B16A16Sfloat ? 8 :
+                          format == vk::Format::eR16G16Sfloat ? 4 : 0;
+        if (!bytes || !device.supports_linear_filter(format, device.loader)) return false;
+        std::vector<vk::BufferImageCopy> copies;
+        size_t offset = 0;
+        auto size = extent;
+        for (u32 mip = 0; mip < levels; ++mip)
+        {
+            const size_t count = static_cast<size_t>(size.width) * size.height;
+            if (count > (pixels.size() - offset) / bytes) return false;
+            copies.emplace_back(offset, 0, 0, vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor, mip, 0, 1},
+                                vk::Offset3D{}, vk::Extent3D{size.width, size.height, 1});
+            offset += count * bytes;
+            if (size.width == 1 && size.height == 1 && mip + 1 != levels) return false;
+            size.width = std::max(size.width / 2, 1u);
+            size.height = std::max(size.height / 2, 1u);
+        }
+        if (offset != pixels.size()) return false;
+        texture result{};
+        result.image_extent = vk::Extent3D{extent.width, extent.height, 1};
+        result.format = format;
+        result.mip_levels = levels;
+        result.size = pixels.size();
+        if (!create_texture_image_info(result, device)) return false;
+
+        gpu_upload_info upload{};
+        upload.data = const_cast<char *>(pixels.data());
+        upload.size = result.size;
+        upload.allocation = result.allocation;
+        upload.on_copy_staging = [&](single_time_exec &exec, buffer &staging) {
+            transition_image_layout(exec, result.image, vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal, levels);
+            exec.command_buffer.copyBufferToImage(staging.vk_buffer, result.image, vk::ImageLayout::eTransferDstOptimal,
+                                                  copies, exec.loader);
+            transition_image_layout(exec, result.image, vk::ImageLayout::eTransferDstOptimal,
+                                    vk::ImageLayout::eShaderReadOnlyOptimal, levels);
+        };
+        if (!move_data_to_gpu_buffer_staging(upload, device))
+        {
+            destroy_texture(result, device);
+            return false;
+        }
+        vk::ImageViewCreateInfo info({}, result.image, vk::ImageViewType::e2D, format, {},
+                                     {vk::ImageAspectFlagBits::eColor, 0, levels, 0, 1});
+        vk::SamplerCreateInfo sampler;
+        sampler.setMagFilter(vk::Filter::eLinear).setMinFilter(vk::Filter::eLinear)
+            .setMipmapMode(vk::SamplerMipmapMode::eLinear).setMaxLod(static_cast<float>(levels - 1))
+            .setAddressModeU(address_u).setAddressModeV(vk::SamplerAddressMode::eClampToEdge)
+            .setAddressModeW(vk::SamplerAddressMode::eClampToEdge);
+        if (device.vk_device.createImageView(&info, nullptr, &result.image_view, device.loader) != vk::Result::eSuccess ||
+            device.vk_device.createSampler(&sampler, nullptr, &result.sampler, device.loader) != vk::Result::eSuccess)
+        {
+            destroy_texture(result, device);
+            return false;
+        }
+        out = result;
+        return true;
+    }
+
     bool create_rgba8_sampling_variant(const texture &source, texture &out, vk::Format format, device &device)
     {
         const bool compatible = (source.format == vk::Format::eR8G8B8A8Srgb && format == vk::Format::eR8G8B8A8Unorm) ||
