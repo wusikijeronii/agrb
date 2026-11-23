@@ -20,6 +20,19 @@ add_files(${PROJECT_NAME} RECURSE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/vk_mem_alloc.cpp PROPERTIES
     COMPILE_FLAGS "-w"
 )
+# Both reference DDS files have a 128-byte header followed by one RGBA16F mip.
+foreach(table IN ITEMS ltc_1 ltc_2)
+    set(source "${CMAKE_CURRENT_SOURCE_DIR}/data/ltc/${table}.dds")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
+    file(READ "${source}" payload HEX OFFSET 128)
+    string(LENGTH "${payload}" hex_length)
+    if(NOT hex_length EQUAL 65536)
+        message(FATAL_ERROR "Unexpected GGX LTC table size in ${source}")
+    endif()
+    string(REGEX REPLACE "(..)" "0x\\1," payload "${payload}")
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/include/agrb/detail/${table}.inc" CONTENT "${payload}")
+endforeach()
+
 add_library(${PROJECT_NAME} SHARED ${AGRB_SRC})
 target_include_directories(${PROJECT_NAME} PUBLIC
     ${CMAKE_CURRENT_BINARY_DIR}/include
