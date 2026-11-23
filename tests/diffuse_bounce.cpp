@@ -5,6 +5,10 @@
 
 void test_diffuse_bounce()
 {
+    const auto donor = agrb::diffuse_reflectance({1.5f, -0.2f, 0.5f}, 0.25f);
+    if (std::abs(donor.x - 0.72f) > 1e-6f || donor.y != 0.0f || std::abs(donor.z - 0.36f) > 1e-6f)
+        throw std::runtime_error("Donor albedo must be clamped before applying the nonmetallic fraction");
+
     std::vector<agrb::diffuse_vertex> vertices;
     std::vector<agrb::diffuse_triangle> triangles;
     auto plane = [&](float z, float extent, amal::vec3 rho) {

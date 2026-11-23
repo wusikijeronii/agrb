@@ -2,12 +2,21 @@
 
 #include <agrb/symbol_export.h>
 #include <amal/vector.hpp>
+#include <algorithm>
 #include <array>
 #include <span>
 #include <vector>
 
 namespace agrb
 {
+    // Diffuse reflectance for the metallic-roughness model with dielectric F0 = 0.04.
+    inline amal::vec3 diffuse_reflectance(const amal::vec3 &albedo, float metallic)
+    {
+        const amal::vec3 base{std::clamp(albedo.x, 0.0f, 1.0f), std::clamp(albedo.y, 0.0f, 1.0f),
+                              std::clamp(albedo.z, 0.0f, 1.0f)};
+        return base * (0.96f * (1.0f - std::clamp(metallic, 0.0f, 1.0f)));
+    }
+
     struct diffuse_vertex
     {
         amal::vec3 position, normal;
