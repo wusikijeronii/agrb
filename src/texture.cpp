@@ -123,10 +123,13 @@ namespace agrb
 
     bool allocate_texture(texture &texture, vk::ImageViewType image_type, void *pixels, device &device)
     {
-        if (!pixels) return false;
+        if (!pixels || !texture.array_layers) return false;
+        const bool cube = image_type == vk::ImageViewType::eCube;
+        if ((cube && (texture.array_layers != 6 || texture.image_extent.width != texture.image_extent.height)) ||
+            (image_type == vk::ImageViewType::e2D && texture.array_layers != 1)) return false;
         texture.mip_levels = texture.mip_levels == 0 ? calc_mipmap_levels(texture.image_extent) : texture.mip_levels;
 
-        if (!create_texture_image_info(texture, device)) return false;
+        if (!create_texture_image_info(texture, device, cube)) return false;
 
         gpu_upload_info upload_info;
         upload_info.allocation = texture.allocation;
@@ -135,15 +138,15 @@ namespace agrb
         upload_info.on_copy_staging = [&](single_time_exec &exec, buffer &staging) {
             if (!staging.vk_buffer) return;
             transition_image_layout(exec, texture.image, vk::ImageLayout::eUndefined,
-                                    vk::ImageLayout::eTransferDstOptimal, texture.mip_levels);
-            copy_buffer_to_image(exec, staging.vk_buffer, texture.image, 1, texture.image_extent);
+                                    vk::ImageLayout::eTransferDstOptimal, texture.mip_levels, texture.array_layers);
+            copy_buffer_to_image(exec, staging.vk_buffer, texture.image, texture.array_layers, texture.image_extent);
         };
         upload_info.on_upload = [&](single_time_exec &exec, bool) {
             if (texture.mip_levels > 1)
                 generate_texture_mipmaps(exec, texture);
             else
                 transition_image_layout(exec, texture.image, vk::ImageLayout::eTransferDstOptimal,
-                                        vk::ImageLayout::eShaderReadOnlyOptimal, texture.mip_levels);
+                                        vk::ImageLayout::eShaderReadOnlyOptimal, texture.mip_levels, texture.array_layers);
         };
 
         if (!move_data_to_gpu_buffer_staging(upload_info, device)) return false;
@@ -152,23 +155,30 @@ namespace agrb
         image_view_create_info.setImage(texture.image)
             .setViewType(image_type)
             .setFormat(texture.format)
-            .setSubresourceRange({vk::ImageAspectFlagBits::eColor, 0, texture.mip_levels, 0, 1});
+            .setSubresourceRange({vk::ImageAspectFlagBits::eColor, 0, texture.mip_levels, 0, texture.array_layers});
         texture.image_view = device.vk_device.createImageView(image_view_create_info, nullptr, device.loader);
 
         if (!create_sampler(texture, device)) return false;
         return true;
     }
 
-    bool allocate_float16_mip_chain(texture &out, vk::Extent2D extent, u32 levels, vk::Format format,
+    bool allocate_texture_mip_chain(texture &out, vk::Extent2D extent, u32 levels, vk::Format format,
                                     std::span<const char> pixels, vk::ImageViewType view_type, device &device)
     {
         if (out.image || out.image_view || out.sampler || !extent.width || !extent.height || !levels) return false;
         const bool cube = view_type == vk::ImageViewType::eCube;
         if (cube ? extent.width != extent.height : view_type != vk::ImageViewType::e2D) return false;
         const u32 layers = cube ? 6 : 1;
-        const u32 bytes = format == vk::Format::eR16G16B16A16Sfloat ? 8 :
-                          format == vk::Format::eR16G16Sfloat ? 4 : 0;
-        if (!bytes || !device.supports_linear_filter(format, device.loader)) return false;
+        u32 bytes;
+        switch (format)
+        {
+            case vk::Format::eR8G8B8A8Unorm:
+            case vk::Format::eR8G8B8A8Srgb:
+            case vk::Format::eR16G16Sfloat: bytes = 4; break;
+            case vk::Format::eR16G16B16A16Sfloat: bytes = 8; break;
+            default: return false;
+        }
+        if (!device.supports_linear_filter(format, device.loader)) return false;
         std::vector<vk::BufferImageCopy> copies;
         size_t offset = 0;
         auto size = extent;

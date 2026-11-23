@@ -41,10 +41,11 @@ namespace agrb
     AGRB_EXPORT bool create_rgba8_sampling_variant(const texture &source, texture &out, vk::Format format, device &device);
     AGRB_EXPORT void generate_texture_mipmaps(single_time_exec &exec, texture &texture);
     AGRB_EXPORT bool allocate_texture(texture &texture, vk::ImageViewType image_type, void *pixels, device &device);
-    // Upload tightly packed half-float levels (cube faces in Vulkan order),, largest first, without deriving or filtering their contents.
-    AGRB_EXPORT bool allocate_float16_mip_chain(texture &out, vk::Extent2D extent, u32 levels, vk::Format format,
-                                                 std::span<const char> pixels, vk::ImageViewType view_type,
-                                                 device &device);
+    // Upload authored levels, largest first. Cubes contain six Vulkan-order faces per level.
+    // Supported formats are RGBA8 UNORM/sRGB and RG/RGBA half-float.
+    AGRB_EXPORT bool allocate_texture_mip_chain(texture &out, vk::Extent2D extent, u32 levels, vk::Format format,
+                                                std::span<const char> pixels, vk::ImageViewType view_type,
+                                                device &device);
     AGRB_EXPORT bool upload_texture_subimage(texture &texture, void *pixels, vk::DeviceSize size, vk::Extent3D extent,
                                              vk::Offset3D offset, device &device);
 

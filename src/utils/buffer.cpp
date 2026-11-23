@@ -135,7 +135,13 @@ namespace agrb
         }
 
         move_to_buffer(staging, upload_info.data);
+        const auto flushed = flush_buffer(staging, device);
         unmap_buffer(staging, device);
+        if (flushed != vk::Result::eSuccess)
+        {
+            destroy_buffer(staging, device);
+            return false;
+        }
 
         bool is_success = data_to_gpu_buffer_by_staging(upload_info, staging, device);
         destroy_buffer(staging, device);
