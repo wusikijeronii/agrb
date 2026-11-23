@@ -85,6 +85,7 @@ add_custom_command(
 
 add_custom_target(SHADERS ALL DEPENDS ${TEST_SHADER_UMLIB})
 
+add_test_files(agrb photometric_profile photometric_profile.cpp)
 add_test_files(agrb buffer buffer.cpp)
 add_test_files(agrb dynamic_buffer dynamic_buffer.cpp)
 add_test_files(agrb descriptors descriptors.cpp)
