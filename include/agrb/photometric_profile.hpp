@@ -14,6 +14,11 @@ namespace agrb
     public:
         AGRB_EXPORT static std::optional<photometric_profile> read_lm63(std::istream &input, std::string &error);
 
+        // Restore calibrated candela without applying the recorded calibration factors a second time.
+        AGRB_EXPORT static std::optional<photometric_profile> from_absolute_samples(
+            std::vector<float> vertical_degrees, std::vector<float> horizontal_degrees, std::vector<float> candela,
+            float candela_multiplier, float ballast_factor);
+
         // Absolute candela. Theta is measured from nadir, phi from the C0 plane.
         AGRB_EXPORT float candela(float theta_radians, float phi_radians) const;
         // Samples are row-major: a contiguous row of vertical measurements at each horizontal angle.

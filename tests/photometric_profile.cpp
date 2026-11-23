@@ -44,6 +44,12 @@ void test_photometric_profile()
     near(sample(*full, 30, 360), 18, "azimuth seam");
     near(sample(*full, 91, 15), 0, "unmeasured upper hemisphere");
     near(full->candela_samples()[4], 6, "horizontal rows, absolute candela");
+    const auto restored = agrb::photometric_profile::from_absolute_samples(
+        full->vertical_angles_degrees(), full->horizontal_angles_degrees(), full->candela_samples(),
+        full->candela_multiplier(), full->ballast_factor());
+    check(restored && restored->candela_samples() == full->candela_samples(), "calibrated sample restoration");
+    check(!agrb::photometric_profile::from_absolute_samples({0, 90}, {0, 90}, {1, 2}, 1, 1),
+          "incomplete calibrated grid accepted");
 
     const auto axial = read(header + "1 -1 1 2 1 1 2 0 0 0 1 1 1 90 180 0 1 3");
     check(axial.has_value(), "upper hemisphere");

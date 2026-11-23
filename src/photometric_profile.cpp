@@ -37,7 +37,7 @@ namespace agrb
         {
             angles.resize(count);
             for (size_t i = 0; i < count; ++i)
-                if (!number(input, angles[i]) || (i && angles[i] <= angles[i - 1])) return false;
+                if (!number(input, angles[i])) return false;
             return true;
         }
 
@@ -98,21 +98,52 @@ namespace agrb
         if (!read_angles(input, profile._vertical, vertical_count) ||
             !read_angles(input, profile._horizontal, horizontal_count))
             return fail("Angles must be finite and strictly increasing");
-        const float start = profile._vertical.front(), end = profile._vertical.back(), azimuth = profile._horizontal.back();
-        if ((start != 0 && start != 90) || (end != 90 && end != 180) || profile._horizontal.front() != 0 ||
-            (azimuth != 0 && azimuth != 90 && azimuth != 180 && azimuth != 360))
-            return fail("Unsupported Type C angular range");
         profile._samples.resize(static_cast<size_t>(vertical_count) * horizontal_count);
         for (float &sample : profile._samples)
         {
             if (!number(input, sample) || sample < 0) return fail("Missing or invalid candela value");
             sample = static_cast<float>(static_cast<double>(sample) * profile._multiplier * profile._ballast);
             if (!std::isfinite(sample)) return fail("Candela value out of range");
-            profile._peak = std::max(profile._peak, sample);
         }
         while (separator(input.peek())) input.get();
         if (input.bad() || input.peek() != std::char_traits<char>::eof()) return fail("Unexpected trailing data");
+        auto result = from_absolute_samples(std::move(profile._vertical), std::move(profile._horizontal),
+                                            std::move(profile._samples), profile._multiplier, profile._ballast);
+        if (!result) return fail("Invalid Type C angular grid");
         error.clear();
+        return result;
+    }
+
+    std::optional<photometric_profile> photometric_profile::from_absolute_samples(
+        std::vector<float> vertical, std::vector<float> horizontal, std::vector<float> samples, float multiplier,
+        float ballast)
+    {
+        constexpr size_t max_samples = 4 * 1024 * 1024;
+        if (vertical.size() < 2 || horizontal.empty() || vertical.size() > max_samples / horizontal.size() ||
+            samples.size() != vertical.size() * horizontal.size() || !std::isfinite(multiplier) || multiplier <= 0 ||
+            !std::isfinite(ballast) || ballast < 0) return std::nullopt;
+        auto ordered = [](const auto &angles) {
+            for (size_t i = 0; i < angles.size(); ++i)
+                if (!std::isfinite(angles[i]) || (i && angles[i] <= angles[i - 1])) return false;
+            return true;
+        };
+        const float start = vertical.front(), end = vertical.back(), azimuth = horizontal.back();
+        if (!ordered(vertical) || !ordered(horizontal) || (start != 0 && start != 90) || (end != 90 && end != 180) ||
+            horizontal.front() != 0 || (azimuth != 0 && azimuth != 90 && azimuth != 180 && azimuth != 360))
+            return std::nullopt;
+        float peak = 0;
+        for (const float cd : samples)
+        {
+            if (!std::isfinite(cd) || cd < 0) return std::nullopt;
+            peak = std::max(peak, cd);
+        }
+        photometric_profile profile;
+        profile._vertical = std::move(vertical);
+        profile._horizontal = std::move(horizontal);
+        profile._samples = std::move(samples);
+        profile._multiplier = multiplier;
+        profile._ballast = ballast;
+        profile._peak = peak;
         return profile;
     }
 
