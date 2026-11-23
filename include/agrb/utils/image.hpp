@@ -39,7 +39,9 @@ namespace agrb
     /// @param new_layout New layout
     /// @param mip_levels Image mip level
     AGRB_EXPORT void transition_image_layout(single_time_exec &exec, vk::Image image, vk::ImageLayout old_layout,
-                                            vk::ImageLayout new_layout, u32 mip_levels, u32 layers = 1);
+                                            vk::ImageLayout new_layout, u32 mip_levels);
+    AGRB_EXPORT void transition_image_layout(single_time_exec &exec, vk::Image image, vk::ImageLayout old_layout,
+                                             vk::ImageLayout new_layout, u32 mip_levels, u32 layers);
 
     inline vk::Result transition_image_layout(device &device, vk::Image image, vk::ImageLayout old_layout,
                                               vk::ImageLayout new_layout, u32 mip_levels)

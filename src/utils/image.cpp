@@ -3,6 +3,12 @@
 namespace agrb
 {
     void transition_image_layout(single_time_exec &exec, vk::Image image, vk::ImageLayout old_layout,
+                                 vk::ImageLayout new_layout, u32 mip_levels)
+    {
+        transition_image_layout(exec, image, old_layout, new_layout, mip_levels, 1);
+    }
+
+    void transition_image_layout(single_time_exec &exec, vk::Image image, vk::ImageLayout old_layout,
                                  vk::ImageLayout new_layout, u32 mipLevels, u32 layers)
     {
 
