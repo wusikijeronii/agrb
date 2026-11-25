@@ -20,8 +20,14 @@ void main()
     visibility[7 * height + x] = agrb_directional_pcss(depths,
         vec2(0.5 + float(x - 3) / 16.0, 0.5), 0.25 + gap, vec2(0), vec2(0.5));
     if (x == 0 && height == 0)
+    {
         visibility[21] = agrb_directional_pcss(plane, vec2(0.493, 0.5), 0.1 + 0.7 * 0.493 - 0.0001,
                                                vec2(0.7, 0.0), vec2(0.45));
+        // Move less than one texel inside a penumbra. Nearest comparisons plateau at both positions.
+        float a = agrb_directional_pcss(depths, vec2(0.442, 0.5), 0.5, vec2(0), vec2(0.5));
+        float b = agrb_directional_pcss(depths, vec2(0.443, 0.5), 0.5, vec2(0), vec2(0.5));
+        visibility[22] = b - a;
+    }
 }
 """
 
@@ -43,7 +49,7 @@ def run(amber, glslc):
             "#!amber", "SHADER compute probe SPIRV-BIN FILE probe.spv",
             "IMAGE map FORMAT R32_SFLOAT DIM_2D WIDTH 128 HEIGHT 32 DATA " + row * 32 + "END",
             "IMAGE plane FORMAT R32_SFLOAT DIM_2D WIDTH 128 HEIGHT 32 DATA " + slope_row * 32 + "END",
-            "SAMPLER closest", "BUFFER result DATA_TYPE float SIZE 22 FILL 0",
+            "SAMPLER closest", "BUFFER result DATA_TYPE float SIZE 23 FILL 0",
             "PIPELINE compute evaluate", "ATTACH probe",
             "BIND BUFFER map AS combined_image_sampler SAMPLER closest DESCRIPTOR_SET 0 BINDING 0",
             "BIND BUFFER plane AS combined_image_sampler SAMPLER closest DESCRIPTOR_SET 0 BINDING 2",
@@ -59,6 +65,7 @@ def run(amber, glslc):
                     expected, tolerance = disk_visibility(distance, gap * 0.5), 0.09
                 script.append(f"EXPECT result IDX {4 * (7 * height + x)} TOLERANCE {tolerance:.6f} EQ {expected:.7f}")
         script.append("EXPECT result IDX 84 EQ 1.0")
+        script.append("EXPECT result IDX 88 TOLERANCE 0.001 EQ 0.008")
         (folder / "test.amber").write_text("\n".join(script) + "\n")
         subprocess.run([amber, "test.amber"], cwd=folder, check=True)
 

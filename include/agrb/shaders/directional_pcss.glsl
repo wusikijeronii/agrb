@@ -27,6 +27,22 @@ float agrb_shadow_gap(sampler2D depths, vec2 uv, float receiver, vec4 plane, vec
     return max(receiver_depth - texelFetch(depths, texel, 0).r, 0.0);
 }
 
+// Blend four binary tests within the actual texel footprint. Gather returns
+// (x0,y1), (x1,y1), (x1,y0), (x0,y0); correct each receiver depth at its own texel center.
+float agrb_shadow_coverage(sampler2D depths, vec2 uv, float receiver, vec4 plane, vec2 offset, vec2 dimensions)
+{
+    vec2 tap = uv + offset;
+    if (any(lessThan(tap, -0.5 / dimensions)) || any(greaterThan(tap, 1.0 + 0.5 / dimensions))) return 1.0;
+    vec2 fraction = fract(tap * dimensions - 0.5);
+    vec2 low = offset - fraction / dimensions;
+    vec2 high = low + 1.0 / dimensions;
+    vec4 dx = vec4(low.x, high.x, high.x, low.x);
+    vec4 dy = vec4(high.y, high.y, low.y, low.y);
+    vec4 reference = clamp(receiver + plane.x * dx + plane.y * dy - plane.z * abs(dx) - plane.w * abs(dy), 0.0, 1.0);
+    vec4 visibility = vec4(lessThanEqual(reference, textureGather(depths, tap, 0)));
+    return mix(mix(visibility.w, visibility.z, fraction.x), mix(visibility.x, visibility.y, fraction.x), fraction.y);
+}
+
 // Orthographic PCSS. For an angular disk source, penumbra radius in scene units is
 // blocker-receiver distance * tan(angular radius). radius_per_depth converts that
 // distance from normalized shadow depth to UV along each fitted orthographic axis.
@@ -54,7 +70,7 @@ float agrb_directional_pcss(sampler2D depths, vec2 uv, float receiver, vec2 slop
 
     float visible = 0.0;
     for (int i = 0; i < 32; ++i)
-        visible += agrb_shadow_gap(depths, uv, receiver, plane, penumbra * agrb_shadow_disk[i], dimensions) == 0.0 ? 1.0 : 0.0;
+        visible += agrb_shadow_coverage(depths, uv, receiver, plane, penumbra * agrb_shadow_disk[i], dimensions);
     return visible / 32.0;
 }
 
