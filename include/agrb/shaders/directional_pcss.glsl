@@ -19,8 +19,9 @@ const vec2 agrb_shadow_disk[32] = vec2[](
 // Compare at the actual texel center, correcting depth variation across a planar receiver.
 float agrb_shadow_gap(sampler2D depths, vec2 uv, float receiver, vec2 slope, vec2 offset, vec2 dimensions)
 {
-    ivec2 texel = ivec2(floor((uv + offset) * dimensions));
-    if (any(lessThan(texel, ivec2(0))) || any(greaterThanEqual(texel, ivec2(dimensions)))) return 0.0;
+    vec2 tap = uv + offset;
+    if (any(lessThan(tap, vec2(0))) || any(greaterThanEqual(tap, vec2(1)))) return 0.0;
+    ivec2 texel = ivec2(floor(tap * dimensions));
     vec2 actual_offset = (vec2(texel) + 0.5) / dimensions - uv;
     float receiver_depth = clamp(receiver + dot(slope, actual_offset), 0.0, 1.0);
     return max(receiver_depth - texelFetch(depths, texel, 0).r, 0.0);
@@ -33,7 +34,7 @@ float agrb_directional_pcss(sampler2D depths, vec2 uv, float receiver, vec2 slop
 {
     vec2 dimensions = vec2(textureSize(depths, 0));
     float center_gap = agrb_shadow_gap(depths, uv, receiver, slope, vec2(0), dimensions);
-    vec2 search_radius = receiver * radius_per_depth;
+    vec2 search_radius = min(receiver * radius_per_depth, vec2(1));
     if (max(search_radius.x * dimensions.x, search_radius.y * dimensions.y) < 0.5)
         return center_gap > 0.0 ? 0.0 : 1.0;
 
