@@ -17,23 +17,24 @@ const vec2 agrb_shadow_disk[32] = vec2[](
 );
 
 // Compare at the actual texel center, correcting depth variation across a planar receiver.
-float agrb_shadow_gap(sampler2D depths, vec2 uv, float receiver, vec2 slope, vec2 offset, vec2 dimensions)
+float agrb_shadow_gap(sampler2D depths, vec2 uv, float receiver, vec4 plane, vec2 offset, vec2 dimensions)
 {
     vec2 tap = uv + offset;
     if (any(lessThan(tap, vec2(0))) || any(greaterThanEqual(tap, vec2(1)))) return 0.0;
     ivec2 texel = ivec2(floor(tap * dimensions));
     vec2 actual_offset = (vec2(texel) + 0.5) / dimensions - uv;
-    float receiver_depth = clamp(receiver + dot(slope, actual_offset), 0.0, 1.0);
+    float receiver_depth = clamp(receiver + dot(plane.xy, actual_offset) - dot(plane.zw, abs(actual_offset)), 0.0, 1.0);
     return max(receiver_depth - texelFetch(depths, texel, 0).r, 0.0);
 }
 
 // Orthographic PCSS. For an angular disk source, penumbra radius in scene units is
 // blocker-receiver distance * tan(angular radius). radius_per_depth converts that
 // distance from normalized shadow depth to UV along each fitted orthographic axis.
-float agrb_directional_pcss(sampler2D depths, vec2 uv, float receiver, vec2 slope, vec2 radius_per_depth)
+float agrb_directional_pcss(sampler2D depths, vec2 uv, float receiver, vec2 slope, vec2 radius_per_depth, vec2 slope_error)
 {
+    vec4 plane = vec4(slope, slope_error);
     vec2 dimensions = vec2(textureSize(depths, 0));
-    float center_gap = agrb_shadow_gap(depths, uv, receiver, slope, vec2(0), dimensions);
+    float center_gap = agrb_shadow_gap(depths, uv, receiver, plane, vec2(0), dimensions);
     vec2 search_radius = min(receiver * radius_per_depth, vec2(1));
     if (max(search_radius.x * dimensions.x, search_radius.y * dimensions.y) < 0.5)
         return center_gap > 0.0 ? 0.0 : 1.0;
@@ -42,7 +43,7 @@ float agrb_directional_pcss(sampler2D depths, vec2 uv, float receiver, vec2 slop
     int blockers = center_gap > 0.0 ? 1 : 0;
     for (int i = 0; i < 32; i += 2)
     {
-        float gap = agrb_shadow_gap(depths, uv, receiver, slope, search_radius * agrb_shadow_disk[i], dimensions);
+        float gap = agrb_shadow_gap(depths, uv, receiver, plane, search_radius * agrb_shadow_disk[i], dimensions);
         gap_sum += gap;
         blockers += gap > 0.0 ? 1 : 0;
     }
@@ -53,8 +54,13 @@ float agrb_directional_pcss(sampler2D depths, vec2 uv, float receiver, vec2 slop
 
     float visible = 0.0;
     for (int i = 0; i < 32; ++i)
-        visible += agrb_shadow_gap(depths, uv, receiver, slope, penumbra * agrb_shadow_disk[i], dimensions) == 0.0 ? 1.0 : 0.0;
+        visible += agrb_shadow_gap(depths, uv, receiver, plane, penumbra * agrb_shadow_disk[i], dimensions) == 0.0 ? 1.0 : 0.0;
     return visible / 32.0;
+}
+
+float agrb_directional_pcss(sampler2D depths, vec2 uv, float receiver, vec2 slope, vec2 radius_per_depth)
+{
+    return agrb_directional_pcss(depths, uv, receiver, slope, radius_per_depth, vec2(0));
 }
 
 #endif
