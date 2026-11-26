@@ -13,3 +13,6 @@
 [submodule "modules/3rd-party/args"]
 	path = modules/3rd-party/args
 	url = git@github.com:Taywee/args.git
+[submodule "modules/amal"]
+	path = modules/amal
+	url = ../amal.git

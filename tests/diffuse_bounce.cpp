@@ -32,10 +32,21 @@ void test_diffuse_bounce()
     light.intensity = {2, 2, 2};
     if (std::abs(sample().y - 2 * green.y) > 1e-5f)
         throw std::runtime_error("Bounce did not scale with source intensity");
+    // Force interior BVH nodes. Distant black geometry cannot occlude either finite segment.
+    for (unsigned i = 0; i < 8; ++i) plane(3.0f + i, 2, {0, 0, 0});
+    // This bound overlaps the receiver rays, but the triangle lies outside their footprint.
+    const auto first = static_cast<unsigned>(vertices.size());
+    for (const auto &p : {amal::vec3{-3, -3, 1.5f}, amal::vec3{3, -3, 1.5f}, amal::vec3{-3, 1, 1.5f}})
+        vertices.push_back({p, {0, 0, 1}});
+    triangles.push_back({{first, first + 1, first + 2}, {0, 0, 0}});
+    if (std::abs(sample().y - 2 * green.y) > 1e-5f)
+        throw std::runtime_error("A missed or out-of-segment triangle occluded the receiver");
+
+    const size_t blocker = vertices.size();
     plane(1.5f, 2, {0, 0, 0});
     if (sample().y != 0) throw std::runtime_error("Receiver saw a patch through a blocker");
     // This blocker isolates the light source from the donor instead.
-    for (unsigned i = 5; i < vertices.size(); ++i) vertices[i].position.z = 0.5f;
+    for (size_t i = blocker; i < vertices.size(); ++i) vertices[i].position.z = 0.5f;
     light.position_or_direction = {0, 0, 1};
     vertices[0].position = {0, 0, 0.25f};
     if (sample().y != 0) throw std::runtime_error("Unilluminated donor emitted indirect light");

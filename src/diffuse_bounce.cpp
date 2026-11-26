@@ -1,9 +1,10 @@
 #include <agrb/diffuse_bounce.hpp>
 #include <algorithm>
 #include <amal/geometric.hpp>
+#include <amal/trees/bvh.hpp>
 #include <cmath>
-#include <limits>
 #include <numbers>
+#include <stdexcept>
 
 namespace agrb
 {
@@ -13,92 +14,71 @@ namespace agrb
         constexpr float pi = std::numbers::pi_v<float>;
         struct Triangle
         {
-            V a, ab, ac, center, normal, rho;
+            V a, ab, ac, normal, rho;
             float area;
         };
-        struct Node
-        {
-            V lo{std::numeric_limits<float>::max()}, hi{-std::numeric_limits<float>::max()};
-            unsigned first, last, left = 0, right = 0;
-        };
-
         class Visibility
         {
         public:
-            explicit Visibility(std::vector<Triangle> &geometry) : triangles(geometry) { build(0, geometry.size()); }
+            explicit Visibility(std::span<const Triangle> geometry) : triangles(geometry)
+            {
+                amal::bvh::primitive_list primitives;
+                primitives.reserve(geometry.size());
+                for (size_t i = 0; i < geometry.size(); ++i)
+                {
+                    const auto &t = geometry[i];
+                    const V b = t.a + t.ab, c = t.a + t.ac;
+                    primitives.push_back({{amal::min(t.a, amal::min(b, c)), amal::max(t.a, amal::max(b, c))},
+                                          static_cast<std::uint32_t>(i)});
+                }
+                if (!tree.build(std::move(primitives))) throw std::length_error("Too many diffuse triangles");
+            }
+
             bool blocked(const V &origin, const V &direction, float distance) const
             {
                 V inverse;
                 for (unsigned k = 0; k < 3; ++k) inverse[k] = direction[k] != 0.0f ? 1.0f / direction[k] : 0.0f;
-                return hit(0, origin, direction, inverse, distance);
+                bool found = false;
+                tree.query(
+                    [&](const amal::bvh_bounds &box) {
+                        if (found) return false;
+                        float t_min = 0, t_max = distance;
+                        for (unsigned k = 0; k < 3; ++k)
+                        {
+                            if (direction[k] == 0.0f)
+                            {
+                                if (origin[k] < box.min[k] || origin[k] > box.max[k]) return false;
+                                continue;
+                            }
+                            const float a = (box.min[k] - origin[k]) * inverse[k];
+                            const float b = (box.max[k] - origin[k]) * inverse[k];
+                            t_min = std::max(t_min, std::min(a, b));
+                            t_max = std::min(t_max, std::max(a, b));
+                            if (t_max < t_min) return false;
+                        }
+                        return true;
+                    },
+                    [&](std::uint32_t id) { found = intersects(triangles[id], origin, direction, distance); });
+                return found;
             }
 
         private:
-            std::vector<Triangle> &triangles;
-            std::vector<Node> nodes;
-            unsigned build(unsigned first, unsigned last)
+            std::span<const Triangle> triangles;
+            amal::bvh tree;
+
+            static bool intersects(const Triangle &t, const V &o, const V &d, float distance)
             {
-                Node node;
-                node.first = first;
-                node.last = last;
-                for (unsigned i = first; i < last; ++i)
-                {
-                    const auto &t = triangles[i];
-                    for (auto p : {t.a, t.a + t.ab, t.a + t.ac})
-                        for (unsigned k = 0; k < 3; ++k)
-                        {
-                            node.lo[k] = std::min(node.lo[k], p[k]);
-                            node.hi[k] = std::max(node.hi[k], p[k]);
-                        }
-                }
-                const unsigned index = nodes.size();
-                nodes.push_back(node);
-                if (last - first > 6)
-                {
-                    V ext = node.hi - node.lo;
-                    unsigned k = ext.y > ext.x ? 1 : 0;
-                    if (ext.z > ext[k]) k = 2;
-                    const unsigned mid = first + (last - first) / 2;
-                    std::nth_element(triangles.begin() + first, triangles.begin() + mid, triangles.begin() + last,
-                                     [k](const Triangle &a, const Triangle &b) { return a.center[k] < b.center[k]; });
-                    nodes[index].left = build(first, mid);
-                    nodes[index].right = build(mid, last);
-                }
-                return index;
-            }
-            bool hit(unsigned id, const V &o, const V &d, const V &inv, float distance) const
-            {
-                const auto &node = nodes[id];
-                float near = 0, far = distance;
-                for (unsigned k = 0; k < 3; ++k)
-                {
-                    if (d[k] == 0.0f)
-                    {
-                        if (o[k] < node.lo[k] || o[k] > node.hi[k]) return false;
-                        continue;
-                    }
-                    float a = (node.lo[k] - o[k]) * inv[k], b = (node.hi[k] - o[k]) * inv[k];
-                    near = std::max(near, std::min(a, b));
-                    far = std::min(far, std::max(a, b));
-                    if (far < near) return false;
-                }
-                if (node.left) return hit(node.left, o, d, inv, distance) || hit(node.right, o, d, inv, distance);
-                for (unsigned i = node.first; i < node.last; ++i)
-                {
-                    const auto &t = triangles[i];
-                    const V p = amal::cross(d, t.ac);
-                    const float det = amal::dot(t.ab, p);
-                    if (std::abs(det) < 1e-8f * t.area) continue;
-                    const V s = o - t.a;
-                    const float u = amal::dot(s, p) / det;
-                    if (u < 0 || u > 1) continue;
-                    const V q = amal::cross(s, t.ab);
-                    const float v = amal::dot(d, q) / det;
-                    if (v < 0 || v + u > 1) continue;
-                    const float z = amal::dot(t.ac, q) / det;
-                    if (z > 0 && z < distance) return true;
-                }
-                return false;
+                const V p = amal::cross(d, t.ac);
+                const float det = amal::dot(t.ab, p);
+                if (std::abs(det) < 1e-8f * t.area) return false;
+                const V s = o - t.a;
+                const float u = amal::dot(s, p) / det;
+                if (u < 0 || u > 1) return false;
+                const V q = amal::cross(s, t.ab);
+                const float v = amal::dot(d, q) / det;
+                if (v < 0 || v + u > 1) return false;
+                const float z = amal::dot(t.ac, q) / det;
+                return z > 0 && z < distance;
             }
         };
     } // namespace
@@ -119,8 +99,7 @@ namespace agrb
             if (!(twice_area > 1e-15f)) continue;
             V normal = cross / twice_area;
             if (amal::dot(normal, a.normal + b.normal + c.normal) < 0) normal = -normal;
-            geometry.push_back(
-                {a.position, ab, ac, a.position + (ab + ac) / 3.0f, normal, in.reflectance, twice_area * 0.5f});
+            geometry.push_back({a.position, ab, ac, normal, in.reflectance, twice_area * 0.5f});
         }
         if (geometry.empty() || !sample_count || lights.empty()) return irradiance;
         Visibility visibility(geometry);

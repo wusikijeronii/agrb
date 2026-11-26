@@ -42,10 +42,13 @@ target_include_directories(${PROJECT_NAME} PUBLIC
 
 if(PROJECT_IS_TOP_LEVEL)
     add_subdirectory(modules/acul)
+    if(NOT TARGET amal)
+        add_subdirectory(modules/amal)
+    endif()
     add_subdirectory(modules/umbf)
 endif()
 
-target_link_libraries(${PROJECT_NAME} PUBLIC acul umbf)
+target_link_libraries(${PROJECT_NAME} PUBLIC acul amal umbf)
 
 if(WIN32)
     if(DEFINED ENV{VK_SDK_PATH})
