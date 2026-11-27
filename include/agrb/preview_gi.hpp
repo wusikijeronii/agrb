@@ -1,0 +1,45 @@
+#pragma once
+
+#include <agrb/diffuse_bounce.hpp>
+
+namespace agrb
+{
+    // Streaming single-bounce irradiance field. Use the same world-space metre bounds
+    // and transforms for all triangles and sampling. Each occupied voxel represents
+    // an opaque barrier, including black and metallic geometry.
+    class AGRB_EXPORT preview_gi_grid
+    {
+    public:
+        static constexpr unsigned max_axis_cells = 24;
+        static constexpr unsigned max_lights = 17;
+        preview_gi_grid(amal::vec3 minimum, amal::vec3 maximum, unsigned longest_axis_cells = 16);
+        void add_triangle(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
+                          const amal::vec3 &reflectance);
+        void bake(std::span<const diffuse_light> lights);
+        amal::vec3 sample(amal::vec3 position, amal::vec3 normal) const;
+
+        amal::vec3 origin() const { return _origin; }
+        float cell_size() const { return _cell_size; }
+        const std::array<unsigned, 3> &dimensions() const { return _dims; }
+        // x-fastest cells; six vec4 in +X,-X,+Y,-Y,+Z,-Z order. RGB is incoming
+        // irradiance, w=1 identifies an occupied cell and w=0 a free probe.
+        const std::vector<amal::vec4> &data() const { return _field; }
+
+    private:
+        struct surface
+        {
+            amal::vec3 position{}, normal{}, reflectance{};
+            float area = 0;
+        };
+        using cell = std::array<int, 3>;
+        std::size_t index(cell p) const;
+        bool inside(cell p) const;
+        bool occluded(amal::vec3 from_cell, amal::vec3 to_cell) const;
+        amal::vec3 _origin;
+        float _cell_size;
+        std::array<unsigned, 3> _dims;
+        std::vector<std::array<surface, 6>> _surfaces;
+        std::vector<unsigned char> _occupied;
+        std::vector<amal::vec4> _field;
+    };
+} // namespace agrb
