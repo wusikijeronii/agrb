@@ -12,6 +12,11 @@ namespace agrb
     public:
         static constexpr unsigned max_axis_cells = 24;
         static constexpr unsigned max_lights = 17;
+        static constexpr size_t max_values(unsigned resolution)
+        {
+            const size_t n = size_t(resolution) + 3;
+            return 12 * n * n * n;
+        }
         preview_gi_grid(amal::vec3 minimum, amal::vec3 maximum, unsigned longest_axis_cells = 16);
         void add_triangle(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
                           const amal::vec3 &reflectance);
@@ -25,7 +30,8 @@ namespace agrb
         float cell_size() const { return _cell_size; }
         const std::array<unsigned, 3> &dimensions() const { return _dims; }
         // x-fastest cells; six vec4 in +X,-X,+Y,-Y,+Z,-Z order. RGB is incoming
-        // irradiance, w=1 identifies an occupied cell and w=0 a free probe.
+        // irradiance. Empty cells have w=0; occupied cells store their plane and
+        // a reference to a second, opposite-side ambient cube in their six w channels.
         const std::vector<amal::vec4> &data() const { return _field; }
 
     private:

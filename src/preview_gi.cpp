@@ -92,7 +92,7 @@ namespace agrb
         size_t count = 1;
         for (unsigned i = 0; i < 3; ++i)
         {
-            _dims[i] = unsigned(std::ceil(extent[i] / _cell_size)) + 3;
+            _dims[i] = std::min(resolution, unsigned(std::ceil(extent[i] / _cell_size))) + 3;
             count *= _dims[i];
         }
         _surfaces.resize(count);
@@ -181,15 +181,89 @@ namespace agrb
     void preview_gi_grid::bake(std::span<const diffuse_light> lights)
     {
         if (lights.size() > max_lights) throw std::length_error("Too many preview GI lights");
-        // Populate occupancy first, including non-reflecting and unlit surfaces.
+        // Surface cells carry two ambient cubes at the area-weighted surface centroid.
+        // Integrating on each side preserves thin opaque sheets during interpolation.
+        struct Plane
+        {
+            V normal;
+            float offset;
+        };
+        struct Sheet
+        {
+            V point, normal;
+        };
+        std::vector<Sheet> sheets(_surfaces.size());
+        std::vector<Plane> planes;
+        std::vector<size_t> starts(_surfaces.size() + 1);
+        _field.assign(_surfaces.size() * 6, amal::vec4{0});
         for (size_t i = 0; i < _surfaces.size(); ++i)
         {
-            bool occupied = false;
-            for (const auto &bin : _surfaces[i]) occupied |= bin.area > 0;
-            _occupied[i] = occupied;
-            std::fill_n(_field.begin() + 6 * i, 6, amal::vec4{0, 0, 0, float(occupied)});
+            starts[i] = planes.size();
+            const auto &bins = _surfaces[i];
+            const auto largest = std::max_element(bins.begin(), bins.end(),
+                                                  [](const surface &a, const surface &b) { return a.area < b.area; });
+            if (!(_occupied[i] = largest->area > 0)) continue;
+            Sheet sheet{V{0}, V{0}};
+            const V direction = unit(largest->normal);
+            float area = 0;
+            for (const auto &bin : bins)
+            {
+                if (!(bin.area > 0)) continue;
+                const V n = unit(bin.normal), point = bin.position / bin.area;
+                planes.push_back({n, amal::dot(n, point)});
+                sheet.point += bin.position;
+                sheet.normal += amal::dot(n, direction) < 0 ? -bin.normal : bin.normal;
+                area += bin.area;
+            }
+            sheet.point /= area;
+            sheet.normal = unit(sheet.normal);
+            sheets[i] = sheet;
+            const size_t back = _field.size();
+            _field.resize(back + 6, amal::vec4{0});
+            auto *front = _field.data() + i * 6;
+            front[0].w = float(back + 2);
+            for (unsigned k = 0; k < 3; ++k) front[1 + k].w = sheet.normal[k];
+            front[4].w = amal::dot(sheet.normal, sheet.point);
         }
+        starts.back() = planes.size();
         if (lights.empty()) return;
+
+        // A conservative solid-voxel test self-shadows a curved receiver or a donor
+        // viewed at grazing angles. Intersect local surface planes only over the
+        // segment inside each crossed cell. End cells contain the ray's endpoints.
+        auto blocked = [&](V from, V to) {
+            Cell p = voxel(from), goal = voxel(to), step{};
+            const V d = to - from;
+            V next{inf}, increment{inf};
+            for (unsigned k = 0; k < 3; ++k)
+                if (d[k] != 0)
+                {
+                    step[k] = d[k] > 0 ? 1 : -1;
+                    next[k] = (float(p[k] + (step[k] > 0)) - from[k]) / d[k];
+                    increment[k] = 1.f / std::abs(d[k]);
+                }
+            while (p != goal)
+            {
+                const unsigned axis = next.x <= next.y && next.x <= next.z ? 0 : (next.y <= next.z ? 1 : 2);
+                const float enter = next[axis];
+                if (enter >= 1) break;
+                p[axis] += step[axis];
+                next[axis] += increment[axis];
+                if (p == goal || !inside(p)) break;
+                const size_t id = index(p);
+                if (!_occupied[id]) continue;
+                const float leave = std::min({next.x, next.y, next.z, 1.f});
+                for (size_t j = starts[id]; j < starts[id + 1]; ++j)
+                {
+                    const auto &plane = planes[j];
+                    const float velocity = amal::dot(d, plane.normal);
+                    if (std::abs(velocity) < 1e-7f) continue;
+                    const float t = (plane.offset - amal::dot(from, plane.normal)) / velocity;
+                    if (t >= enter - 1e-6f && t <= leave + 1e-6f) return true;
+                }
+            }
+            return false;
+        };
         auto illuminate = [&](const Patch &patch, bool shadows) {
             V sum{0.0f};
             for (const auto &light : lights)
@@ -204,7 +278,7 @@ namespace agrb
                 // The shadow ray cannot encounter scene geometry outside the grid.
                 const float reach = std::min(std::sqrt(d2) / _cell_size, 2.0f * (max_axis_cells + 4));
                 const V end = patch.p + l * (light.distant ? 2.0f * (max_axis_cells + 4) : reach);
-                if (shadows && occluded(patch.visibility_origin, end)) continue;
+                if (shadows && blocked(patch.visibility_origin, end)) continue;
                 sum += light.intensity * (cosine / (light.distant ? 1.0f : d2));
             }
             return sum * patch.rho;
@@ -222,14 +296,7 @@ namespace agrb
                 patch.normal = unit(s.normal);
                 patch.rho = s.reflectance / s.area;
                 patch.area = s.area;
-                // Offset visibility to the facing boundary of the donor cell so its
-                // own discretized sheet does not shadow rays approaching at a grazing angle.
-                float travel = inf;
-                for (unsigned k = 0; k < 3; ++k)
-                    if (patch.normal[k] != 0)
-                        travel = std::min(travel, (lo[k] + (patch.normal[k] > 0) - patch.p[k]) / patch.normal[k]);
-                patch.visibility_origin =
-                    amal::max(lo + V{0.0001f}, amal::min(lo + V{0.9999f}, patch.p + patch.normal * travel));
+                patch.visibility_origin = patch.p;
                 patch.exitance = illuminate(patch, false);
                 const float brightness = peak(patch.exitance);
                 if (!(brightness > 0) || !std::isfinite(brightness)) continue;
@@ -261,27 +328,29 @@ namespace agrb
 
         for (size_t i = 0; i < _surfaces.size(); ++i)
         {
-            if (_field[i * 6].w != 0) continue;
+            const bool occupied = _occupied[i];
             const V center =
-                V{float(i % _dims[0]), float(i / _dims[0] % _dims[1]), float(i / (_dims[0] * _dims[1]))} + V{0.5f};
+                occupied ? sheets[i].point
+                         : V{float(i % _dims[0]), float(i / _dims[0] % _dims[1]), float(i / (_dims[0] * _dims[1]))} +
+                               V{0.5f};
             for (const auto &patch : donors)
             {
                 const V delta = patch.p - center;
                 const float d2 = amal::dot(delta, delta);
+                if (d2 < 1e-8f) continue;
                 const V l = delta / std::sqrt(d2);
                 const float cosine = -amal::dot(l, patch.normal);
-                if (cosine <= 0 || occluded(center, patch.visibility_origin)) continue;
+                if (cosine <= 0 || blocked(center, patch.visibility_origin)) continue;
                 const V energy = patch.exitance * (cosine * patch.area / (std::numbers::pi_v<float> * d2 + patch.area));
+                const size_t first =
+                    occupied && amal::dot(l, sheets[i].normal) < 0 ? size_t(_field[6 * i].w) - 2 : 6 * i;
                 for (unsigned k = 0; k < 3; ++k)
-                    _field[i * 6 + 2 * k + (l[k] < 0)] += amal::vec4{energy * std::abs(l[k]), 0.0f};
+                    _field[first + 2 * k + (l[k] < 0)] += amal::vec4{energy * std::abs(l[k]), 0.0f};
             }
         }
     }
 
-    V preview_gi_grid::sample(V position, V normal) const
-    {
-        return sample(position, normal, normal);
-    }
+    V preview_gi_grid::sample(V position, V normal) const { return sample(position, normal, normal); }
 
     V preview_gi_grid::sample(V position, V geometric_normal, V shading_normal) const
     {
@@ -289,7 +358,8 @@ namespace agrb
         if (!finite(p) || p.x < 0 || p.y < 0 || p.z < 0 || p.x >= _dims[0] || p.y >= _dims[1] || p.z >= _dims[2] ||
             amal::dot(n, n) == 0 || amal::dot(side, side) == 0)
             return V{0};
-        const V lookup = p + side * 0.65f - V{0.5f};
+        const bool surface = _field[6 * index(voxel(p))].w >= 2;
+        const V lookup = p + side * (surface ? 0.0f : 0.65f) - V{0.5f};
         const Cell base = voxel(lookup);
         const V f = lookup - coordinates(base);
         V result{0};
@@ -302,9 +372,20 @@ namespace agrb
                     if (!inside(q)) continue;
                     const auto *v = &_field[6 * index(q)];
                     const V center = coordinates(q) + V{0.5f};
-                    if (v[0].w != 0 || occluded(p, center)) continue;
-                    if (_field[6 * index(voxel(p))].w != 0 && amal::dot(side, center - p) < 0) continue;
-                    const float w = (x ? f.x : 1 - f.x) * (y ? f.y : 1 - f.y) * (z ? f.z : 1 - f.z);
+                    float support = 1;
+                    if (v[0].w >= 2)
+                    {
+                        const V plane{v[1].w, v[2].w, v[3].w};
+                        const float alignment = amal::dot(plane, side);
+                        const float distance = amal::dot(plane, p) - v[4].w;
+                        const bool front = surface ? alignment >= 0 : distance >= 0;
+                        if (surface) support = std::abs(alignment);
+                        if (!front) v = _field.data() + size_t(v[0].w) - 2;
+                    }
+                    else if (v[0].w != 0) continue;
+                    else if (surface) support = std::clamp(4.f * amal::dot(side, center - p), 0.f, 1.f);
+                    if (!surface && occluded(p, center)) continue;
+                    const float w = support * (x ? f.x : 1 - f.x) * (y ? f.y : 1 - f.y) * (z ? f.z : 1 - f.z);
                     for (unsigned k = 0; k < 3; ++k) result += V(v[2 * k + (n[k] < 0)]) * (w * n[k] * n[k]);
                     sum += w;
                 }

@@ -36,8 +36,8 @@ vec3 agrb_preview_irradiance(vec3 position_m, vec3 geometric_normal, vec3 shadin
         !(dot(geometric_normal, geometric_normal) > 0.0) || !(dot(shading_normal, shading_normal) > 0.0))
         return vec3(0);
     vec3 side = normalize(geometric_normal), n = normalize(shading_normal);
-    vec3 lookup = p + side * 0.65 - 0.5, f = fract(lookup);
-    bool on_surface = AGRB_PREVIEW_LOAD(base + 6 * agrb_preview_cell(ivec3(p), dims)).w != 0.0;
+    bool surface = AGRB_PREVIEW_LOAD(base + 6 * agrb_preview_cell(ivec3(p), dims)).w >= 2.0;
+    vec3 lookup = p + side * (surface ? 0.0 : 0.65) - 0.5, f = fract(lookup);
     vec3 result = vec3(0);
     float total = 0.0;
     for (int i = 0; i < 8; ++i)
@@ -45,10 +45,20 @@ vec3 agrb_preview_irradiance(vec3 position_m, vec3 geometric_normal, vec3 shadin
         ivec3 offset = ivec3(i & 1, (i >> 1) & 1, i >> 2), q = ivec3(floor(lookup)) + offset;
         if (any(lessThan(q, ivec3(0))) || any(greaterThanEqual(q, dims))) continue;
         int slot = base + 6 * agrb_preview_cell(q, dims);
-        if (AGRB_PREVIEW_LOAD(slot).w != 0.0 || (on_surface && dot(side, vec3(q) + 0.5 - p) < 0.0)) continue;
-        if (!agrb_preview_visible(p, q, dims, base)) continue;
+        float back = AGRB_PREVIEW_LOAD(slot).w, support = 1.0;
+        if (back >= 2.0)
+        {
+            vec3 plane = vec3(AGRB_PREVIEW_LOAD(slot+1).w, AGRB_PREVIEW_LOAD(slot+2).w, AGRB_PREVIEW_LOAD(slot+3).w);
+            float alignment = dot(side, plane);
+            bool front = surface ? alignment >= 0.0 : dot(plane, p) >= AGRB_PREVIEW_LOAD(slot+4).w;
+            if (surface) support = abs(alignment);
+            if (!front) slot = base + int(back) - 2;
+        }
+        else if (back != 0.0) continue;
+        else if (surface) support = clamp(4.0 * dot(side, vec3(q) + 0.5 - p), 0.0, 1.0);
+        if (!surface && !agrb_preview_visible(p, q, dims, base)) continue;
         vec3 weights = mix(1.0 - f, f, vec3(offset));
-        float w = weights.x * weights.y * weights.z;
+        float w = support * weights.x * weights.y * weights.z;
         for (int k = 0; k < 3; ++k)
             result += AGRB_PREVIEW_LOAD(slot + 2*k + int(n[k] < 0.0)).rgb * (w*n[k]*n[k]);
         total += w;
