@@ -46,6 +46,10 @@ void test_preview_gi()
     const auto partition = room({0.8f, 0, 0}, 1, true);
     if (partition.sample({1, 0, 0}, facing).x <= 0 || partition.sample({3, 0, 0}, facing).x != 0)
         throw std::runtime_error("Opaque non-donor partition did not isolate the two sides");
+    const V tangent{0, 1, 0};
+    if (partition.sample({2, 0, 0}, facing, tangent).x <= 0 ||
+        partition.sample({2, 0, 0}, {1, 0, 0}, tangent).x != 0)
+        throw std::runtime_error("Tilted shading normal changed the visible side of the partition");
     if (grid.sample({-100, 0, 0}, facing).x != 0 || grid.data().size() != 19u * 19 * 19 * 6)
         throw std::runtime_error("Unexpected bounds or probe storage");
     grid.bake({});

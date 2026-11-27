@@ -280,11 +280,16 @@ namespace agrb
 
     V preview_gi_grid::sample(V position, V normal) const
     {
-        const V p = (position - _origin) / _cell_size, n = unit(normal);
+        return sample(position, normal, normal);
+    }
+
+    V preview_gi_grid::sample(V position, V geometric_normal, V shading_normal) const
+    {
+        const V p = (position - _origin) / _cell_size, side = unit(geometric_normal), n = unit(shading_normal);
         if (!finite(p) || p.x < 0 || p.y < 0 || p.z < 0 || p.x >= _dims[0] || p.y >= _dims[1] || p.z >= _dims[2] ||
-            amal::dot(n, n) == 0)
+            amal::dot(n, n) == 0 || amal::dot(side, side) == 0)
             return V{0};
-        const V lookup = p + n * 0.65f - V{0.5f};
+        const V lookup = p + side * 0.65f - V{0.5f};
         const Cell base = voxel(lookup);
         const V f = lookup - coordinates(base);
         V result{0};
@@ -298,7 +303,7 @@ namespace agrb
                     const auto *v = &_field[6 * index(q)];
                     const V center = coordinates(q) + V{0.5f};
                     if (v[0].w != 0 || occluded(p, center)) continue;
-                    if (_field[6 * index(voxel(p))].w != 0 && amal::dot(n, center - p) < 0) continue;
+                    if (_field[6 * index(voxel(p))].w != 0 && amal::dot(side, center - p) < 0) continue;
                     const float w = (x ? f.x : 1 - f.x) * (y ? f.y : 1 - f.y) * (z ? f.z : 1 - f.z);
                     for (unsigned k = 0; k < 3; ++k) result += V(v[2 * k + (n[k] < 0)]) * (w * n[k] * n[k]);
                     sum += w;

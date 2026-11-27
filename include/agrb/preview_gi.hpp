@@ -18,6 +18,9 @@ namespace agrb
         void bake(std::span<const diffuse_light> lights);
         amal::vec3 sample(amal::vec3 position, amal::vec3 normal) const;
 
+        // Geometry chooses the visible side of the surface; shading controls the irradiance lobes.
+        amal::vec3 sample(amal::vec3 position, amal::vec3 geometric_normal, amal::vec3 shading_normal) const;
+
         amal::vec3 origin() const { return _origin; }
         float cell_size() const { return _cell_size; }
         const std::array<unsigned, 3> &dimensions() const { return _dims; }
