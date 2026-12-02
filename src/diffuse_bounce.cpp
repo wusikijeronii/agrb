@@ -1,10 +1,10 @@
 #include <agrb/diffuse_bounce.hpp>
 #include <algorithm>
 #include <amal/geometric.hpp>
-#include <amal/trees/bvh.hpp>
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
+#include "diffuse_visibility.hpp"
 
 namespace agrb
 {
@@ -12,75 +12,8 @@ namespace agrb
     {
         using V = amal::vec3;
         constexpr float pi = std::numbers::pi_v<float>;
-        struct Triangle
-        {
-            V a, ab, ac, normal, rho;
-            float area;
-        };
-        class Visibility
-        {
-        public:
-            explicit Visibility(std::span<const Triangle> geometry) : triangles(geometry)
-            {
-                amal::bvh::primitive_list primitives;
-                primitives.reserve(geometry.size());
-                for (size_t i = 0; i < geometry.size(); ++i)
-                {
-                    const auto &t = geometry[i];
-                    const V b = t.a + t.ab, c = t.a + t.ac;
-                    primitives.push_back({{amal::min(t.a, amal::min(b, c)), amal::max(t.a, amal::max(b, c))},
-                                          static_cast<std::uint32_t>(i)});
-                }
-                if (!tree.build(std::move(primitives))) throw std::length_error("Too many diffuse triangles");
-            }
-
-            bool blocked(const V &origin, const V &direction, float distance) const
-            {
-                V inverse;
-                for (unsigned k = 0; k < 3; ++k) inverse[k] = direction[k] != 0.0f ? 1.0f / direction[k] : 0.0f;
-                bool found = false;
-                tree.query(
-                    [&](const amal::bvh_bounds &box) {
-                        if (found) return false;
-                        float t_min = 0, t_max = distance;
-                        for (unsigned k = 0; k < 3; ++k)
-                        {
-                            if (direction[k] == 0.0f)
-                            {
-                                if (origin[k] < box.min[k] || origin[k] > box.max[k]) return false;
-                                continue;
-                            }
-                            const float a = (box.min[k] - origin[k]) * inverse[k];
-                            const float b = (box.max[k] - origin[k]) * inverse[k];
-                            t_min = std::max(t_min, std::min(a, b));
-                            t_max = std::min(t_max, std::max(a, b));
-                            if (t_max < t_min) return false;
-                        }
-                        return true;
-                    },
-                    [&](std::uint32_t id) { found = intersects(triangles[id], origin, direction, distance); });
-                return found;
-            }
-
-        private:
-            std::span<const Triangle> triangles;
-            amal::bvh tree;
-
-            static bool intersects(const Triangle &t, const V &o, const V &d, float distance)
-            {
-                const V p = amal::cross(d, t.ac);
-                const float det = amal::dot(t.ab, p);
-                if (std::abs(det) < 1e-8f * t.area) return false;
-                const V s = o - t.a;
-                const float u = amal::dot(s, p) / det;
-                if (u < 0 || u > 1) return false;
-                const V q = amal::cross(s, t.ab);
-                const float v = amal::dot(d, q) / det;
-                if (v < 0 || v + u > 1) return false;
-                const float z = amal::dot(t.ac, q) / det;
-                return z > 0 && z < distance;
-            }
-        };
+        using detail::Triangle;
+        using detail::Visibility;
     } // namespace
 
     std::vector<amal::vec4> bake_diffuse_bounce(std::span<const diffuse_vertex> vertices,

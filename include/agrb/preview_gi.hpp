@@ -1,9 +1,16 @@
 #pragma once
 
 #include <agrb/diffuse_bounce.hpp>
+#include <memory>
 
 namespace agrb
 {
+    enum class diffuse_gi_quality
+    {
+        preview,
+        fast
+    };
+
     // Streaming single-bounce irradiance field. Use the same world-space metre bounds
     // and transforms for all triangles and sampling. Each occupied voxel represents
     // an opaque barrier, including black and metallic geometry.
@@ -18,6 +25,14 @@ namespace agrb
             return 12 * n * n * n;
         }
         preview_gi_grid(amal::vec3 minimum, amal::vec3 maximum, unsigned longest_axis_cells = 16);
+        // Fast retains the triangles and a BVH for exact visibility between cached surface samples.
+        preview_gi_grid(amal::vec3 minimum, amal::vec3 maximum, unsigned longest_axis_cells,
+                        diffuse_gi_quality quality);
+        preview_gi_grid(const preview_gi_grid &);
+        preview_gi_grid &operator=(const preview_gi_grid &);
+        ~preview_gi_grid();
+        preview_gi_grid(preview_gi_grid &&) noexcept;
+        preview_gi_grid &operator=(preview_gi_grid &&) noexcept;
         void add_triangle(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
                           const amal::vec3 &reflectance);
         void bake(std::span<const diffuse_light> lights);
@@ -35,6 +50,8 @@ namespace agrb
         const std::vector<amal::vec4> &data() const { return _field; }
 
     private:
+        struct fast_geometry;
+        std::unique_ptr<fast_geometry> _fast;
         struct surface
         {
             amal::vec3 position{}, normal{}, reflectance{};

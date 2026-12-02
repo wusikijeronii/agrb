@@ -2,9 +2,13 @@
 #include <amal/common.hpp>
 #include <amal/geometric.hpp>
 #include <cmath>
+#include <future>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
+#include <unordered_map>
+#include "diffuse_visibility.hpp"
 
 namespace agrb
 {
@@ -78,15 +82,69 @@ namespace agrb
             V p, visibility_origin, normal, rho, exitance;
             float area;
             double accumulated_flux;
+            size_t id;
+            unsigned char *visibility;
         };
     } // namespace
 
+    struct preview_gi_grid::fast_geometry
+    {
+        std::vector<detail::Triangle> triangles;
+        std::optional<detail::Visibility> tree;
+        // One byte per probe for donors active during the last lighting solve. The
+        // mapping is stable for a fixed mesh and independent of the light intensities.
+        std::unordered_map<size_t, std::vector<unsigned char>> visibility;
+
+        bool blocked(V from, V to) const
+        {
+            const V d = to - from;
+            const float length = amal::length(d);
+            // Coordinates are in cells. The inward clipping covers floating-point
+            // error when rays terminate exactly on their own source/receiver triangle.
+            constexpr float epsilon = 0.0002f;
+            if (!(length > 2 * epsilon)) return false;
+            const V ray = d / length;
+            return tree->blocked(from + epsilon * ray, ray, length - 2 * epsilon);
+        }
+    };
+
     preview_gi_grid::preview_gi_grid(V minimum, V maximum, unsigned resolution)
+        : preview_gi_grid(minimum, maximum, resolution, diffuse_gi_quality::preview)
+    {
+    }
+
+    preview_gi_grid::preview_gi_grid(const preview_gi_grid &other)
+        : _origin(other._origin),
+          _cell_size(other._cell_size),
+          _dims(other._dims),
+          _surfaces(other._surfaces),
+          _occupied(other._occupied),
+          _field(other._field)
+    {
+        if (other._fast)
+        {
+            _fast = std::make_unique<fast_geometry>();
+            _fast->triangles = other._fast->triangles;
+        }
+    }
+
+    preview_gi_grid &preview_gi_grid::operator=(const preview_gi_grid &other)
+    {
+        if (this != &other) *this = preview_gi_grid(other);
+        return *this;
+    }
+
+    preview_gi_grid::~preview_gi_grid() = default;
+    preview_gi_grid::preview_gi_grid(preview_gi_grid &&) noexcept = default;
+    preview_gi_grid &preview_gi_grid::operator=(preview_gi_grid &&) noexcept = default;
+
+    preview_gi_grid::preview_gi_grid(V minimum, V maximum, unsigned resolution, diffuse_gi_quality quality)
     {
         const V extent = maximum - minimum;
         if (!finite(minimum) || !finite(extent) || extent.x < 0 || extent.y < 0 || extent.z < 0 || !resolution ||
             resolution > max_axis_cells)
             throw std::invalid_argument("Invalid preview irradiance grid bounds or resolution");
+        if (quality == diffuse_gi_quality::fast) _fast = std::make_unique<fast_geometry>();
         _cell_size = std::max(1e-6f, peak(extent) / resolution);
         _origin = minimum - V{_cell_size * 1.5f};
         size_t count = 1;
@@ -122,6 +180,13 @@ namespace agrb
             if (std::abs(normal[i]) > std::abs(normal[axis])) axis = i;
         const unsigned face = 2 * axis + (normal[axis] < 0);
         const V color = finite(rho) ? amal::max(V{0}, amal::min(rho, V{1})) : V{0};
+        if (_fast)
+        {
+            _fast->tree.reset();
+            _fast->visibility.clear();
+            const V ab = p[1] - p[0], ac = p[2] - p[0];
+            _fast->triangles.push_back({p[0], ab, ac, normal, color, 0.5f * amal::length(amal::cross(ab, ac))});
+        }
         auto accumulate = [&](Cell cell, const Polygon &part) {
             auto &bin = _surfaces[index(cell)][face];
             for (unsigned i = 2; i < part.count; ++i)
@@ -181,6 +246,7 @@ namespace agrb
     void preview_gi_grid::bake(std::span<const diffuse_light> lights)
     {
         if (lights.size() > max_lights) throw std::length_error("Too many preview GI lights");
+        if (_fast && !_fast->tree) _fast->tree.emplace(_fast->triangles);
         // Surface cells carry two ambient cubes at the area-weighted surface centroid.
         // Integrating on each side preserves thin opaque sheets during interpolation.
         struct Plane
@@ -217,6 +283,7 @@ namespace agrb
             }
             sheet.point /= area;
             sheet.normal = unit(sheet.normal);
+            if (_fast) sheet.point = _fast->tree->surface_point(sheet.point, sheet.normal);
             sheets[i] = sheet;
             const size_t back = _field.size();
             _field.resize(back + 6, amal::vec4{0});
@@ -232,6 +299,7 @@ namespace agrb
         // viewed at grazing angles. Intersect local surface planes only over the
         // segment inside each crossed cell. End cells contain the ray's endpoints.
         auto blocked = [&](V from, V to) {
+            if (_fast) return _fast->blocked(from, to);
             Cell p = voxel(from), goal = voxel(to), step{};
             const V d = to - from;
             V next{inf}, increment{inf};
@@ -296,6 +364,8 @@ namespace agrb
                 patch.normal = unit(s.normal);
                 patch.rho = s.reflectance / s.area;
                 patch.area = s.area;
+                patch.id = 6 * i + size_t(&s - _surfaces[i].data());
+                if (_fast) patch.p = _fast->tree->surface_point(patch.p, patch.normal);
                 patch.visibility_origin = patch.p;
                 patch.exitance = illuminate(patch, false);
                 const float brightness = peak(patch.exitance);
@@ -305,49 +375,102 @@ namespace agrb
                 candidates.push_back(patch);
             }
         }
+        const unsigned sample_limit = _fast ? 320u : max_donors;
         std::vector<Patch> donors;
-        for (size_t i = 0; i < std::min<size_t>(candidates.size(), max_donors); ++i)
+        for (size_t i = 0; i < std::min<size_t>(candidates.size(), sample_limit); ++i)
         {
             Patch patch;
-            if (candidates.size() <= max_donors) patch = candidates[i];
+            if (candidates.size() <= sample_limit) patch = candidates[i];
             else
             {
-                const double slice = flux / max_donors;
+                const double slice = flux / sample_limit;
                 const auto selected = std::lower_bound(candidates.begin(), candidates.end(), (i + 0.5) * slice,
                                                        [](const Patch &p, double f) { return p.accumulated_flux < f; });
                 patch = *selected;
                 // A bright patch may occupy several importance strata. Keep its combined
                 // solid angle and trace visibility only once.
                 const size_t first = i;
-                while (i + 1 < max_donors && (i + 1.5) * slice <= selected->accumulated_flux) ++i;
+                while (i + 1 < sample_limit && (i + 1.5) * slice <= selected->accumulated_flux) ++i;
                 patch.area = float((i - first + 1) * slice / peak(patch.exitance));
             }
             patch.exitance = illuminate(patch, true);
             if (peak(patch.exitance) > 0) donors.push_back(patch);
         }
 
-        for (size_t i = 0; i < _surfaces.size(); ++i)
+        if (_fast)
         {
-            const bool occupied = _occupied[i];
-            const V center =
-                occupied ? sheets[i].point
-                         : V{float(i % _dims[0]), float(i / _dims[0] % _dims[1]), float(i / (_dims[0] * _dims[1]))} +
-                               V{0.5f};
-            for (const auto &patch : donors)
+            decltype(_fast->visibility) current;
+            for (auto &patch : donors)
             {
-                const V delta = patch.p - center;
-                const float d2 = amal::dot(delta, delta);
-                if (d2 < 1e-8f) continue;
-                const V l = delta / std::sqrt(d2);
-                const float cosine = -amal::dot(l, patch.normal);
-                if (cosine <= 0 || blocked(center, patch.visibility_origin)) continue;
-                const V energy = patch.exitance * (cosine * patch.area / (std::numbers::pi_v<float> * d2 + patch.area));
-                const size_t first =
-                    occupied && amal::dot(l, sheets[i].normal) < 0 ? size_t(_field[6 * i].w) - 2 : 6 * i;
-                for (unsigned k = 0; k < 3; ++k)
-                    _field[first + 2 * k + (l[k] < 0)] += amal::vec4{energy * std::abs(l[k]), 0.0f};
+                auto &cache = current[patch.id];
+                if (auto old = _fast->visibility.find(patch.id); old != _fast->visibility.end())
+                    cache = std::move(old->second);
+                else cache.resize(_surfaces.size());
+                patch.visibility = cache.data();
             }
+            _fast->visibility = std::move(current);
         }
+        auto integrate = [&](size_t begin, size_t end) {
+            for (size_t i = begin; i < end; ++i)
+            {
+                std::array<V, 2> exact{V{0}, V{0}};
+                const bool occupied = _occupied[i];
+                const V center = occupied ? sheets[i].point
+                                          : V{float(i % _dims[0]), float(i / _dims[0] % _dims[1]),
+                                              float(i / (_dims[0] * _dims[1]))} +
+                                                V{0.5f};
+                for (const auto &patch : donors)
+                {
+                    const V delta = patch.p - center;
+                    const float d2 = amal::dot(delta, delta);
+                    if (d2 < 1e-8f) continue;
+                    const V l = delta / std::sqrt(d2);
+                    const float cosine = -amal::dot(l, patch.normal);
+                    if (cosine <= 0) continue;
+                    if (patch.visibility)
+                    {
+                        auto &known = patch.visibility[i];
+                        if (!known) known = blocked(center, patch.visibility_origin) ? 2 : 1;
+                        if (known == 2) continue;
+                    }
+                    else if (blocked(center, patch.visibility_origin)) continue;
+                    const V energy =
+                        patch.exitance * (cosine * patch.area / (std::numbers::pi_v<float> * d2 + patch.area));
+                    const float incidence = occupied ? amal::dot(l, sheets[i].normal) : 0;
+                    if (_fast && occupied) exact[incidence < 0] += energy * std::abs(incidence);
+                    const size_t first = incidence < 0 ? size_t(_field[6 * i].w) - 2 : 6 * i;
+                    for (unsigned k = 0; k < 3; ++k)
+                        _field[first + 2 * k + (l[k] < 0)] += amal::vec4{energy * std::abs(l[k]), 0.0f};
+                }
+                // Fit the ambient cube to the integrated cosine on the actual receiver.
+                // Bound the correction shared by all lobes of the same hemisphere.
+                if (_fast && occupied)
+                    for (unsigned side = 0; side < 2; ++side)
+                    {
+                        const size_t first = side ? size_t(_field[6 * i].w) - 2 : 6 * i;
+                        const V n = side ? -sheets[i].normal : sheets[i].normal;
+                        V approx{0};
+                        for (unsigned k = 0; k < 3; ++k)
+                            approx += V(_field[first + 2 * k + (n[k] < 0)]) * (n[k] * n[k]);
+                        for (unsigned k = 0; k < 3; ++k)
+                            if (approx[k] > 1e-8f)
+                            {
+                                const float scale = std::clamp(exact[side][k] / approx[k], 0.25f, 4.f);
+                                for (unsigned axis = 0; axis < 6; ++axis) _field[first + axis][k] *= scale;
+                            }
+                    }
+            }
+        };
+        if (_fast && _surfaces.size() >= 1024 && !donors.empty())
+        {
+            const size_t count = _surfaces.size();
+            std::array<std::future<void>, 3> jobs;
+            for (unsigned i = 0; i < 3; ++i)
+                jobs[i] = std::async(std::launch::async, integrate, count * i / 4, count * (i + 1) / 4);
+            integrate(3 * count / 4, count);
+            for (auto &job : jobs) job.get();
+        }
+        else integrate(0, _surfaces.size());
     }
 
     V preview_gi_grid::sample(V position, V normal) const { return sample(position, normal, normal); }
