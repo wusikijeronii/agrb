@@ -9,7 +9,7 @@ namespace agrb::detail
     using V = amal::vec3;
     struct Triangle
     {
-        V a, ab, ac, normal, rho;
+        V a, ab, ac, normal;
         float area;
     };
     class Visibility

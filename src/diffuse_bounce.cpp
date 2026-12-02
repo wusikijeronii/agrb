@@ -23,6 +23,8 @@ namespace agrb
     {
         std::vector<amal::vec4> irradiance(vertices.size(), amal::vec4{0.0f});
         std::vector<Triangle> geometry;
+        std::vector<const diffuse_triangle *> sources;
+        bool emissive = false;
         for (const auto &in : inputs)
         {
             const auto &ids = in.vertices;
@@ -33,15 +35,19 @@ namespace agrb
             if (!(twice_area > 1e-15f)) continue;
             V normal = cross / twice_area;
             if (amal::dot(normal, a.normal + b.normal + c.normal) < 0) normal = -normal;
-            geometry.push_back({a.position, ab, ac, normal, in.reflectance, twice_area * 0.5f});
+            geometry.push_back({a.position, ab, ac, normal, twice_area * 0.5f});
+            sources.push_back(&in);
+            const V e = in.emission_radiance;
+            emissive |= std::max({e.x, e.y, e.z}) > 0;
         }
-        if (geometry.empty() || !sample_count || lights.empty()) return irradiance;
+        if (geometry.empty() || !sample_count || (lights.empty() && !emissive)) return irradiance;
         Visibility visibility(geometry);
         std::vector<float> cumulative;
         float area = 0;
-        for (const auto &t : geometry)
+        for (size_t i = 0; i < geometry.size(); ++i)
         {
-            if (std::max({t.rho.x, t.rho.y, t.rho.z}) > 0) area += t.area;
+            const V rho = lights.empty() ? V{0} : sources[i]->reflectance, e = sources[i]->emission_radiance;
+            if (std::max({rho.x, rho.y, rho.z, e.x, e.y, e.z}) > 0) area += geometry[i].area;
             cumulative.push_back(area);
         }
         if (!(area > 0)) return irradiance;
@@ -50,7 +56,8 @@ namespace agrb
         for (unsigned s = 0; s < sample_count; ++s)
         {
             const auto it = std::upper_bound(cumulative.begin(), cumulative.end(), (s + 0.5f) * weight);
-            const auto &t = geometry[std::min<size_t>(it - cumulative.begin(), geometry.size() - 1)];
+            const size_t id = std::min<size_t>(it - cumulative.begin(), geometry.size() - 1);
+            const auto &t = geometry[id];
             const float r1 = std::sqrt(std::fmod((s + 0.5f) * 0.754877666f, 1.0f));
             const float r2 = std::fmod((s + 0.5f) * 0.569840296f, 1.0f);
             const V p = t.a + t.ab * (r1 * (1 - r2)) + t.ac * (r1 * r2) + t.normal * eps;
@@ -75,7 +82,7 @@ namespace agrb
                 if (cosine > 0 && !visibility.blocked(p, l, light.distant ? 1e30f : length - eps))
                     direct += light.intensity * (cosine / (light.distant ? 1.0f : d2));
             }
-            const V exitance = t.rho * direct;
+            const V exitance = sources[id]->reflectance * direct + pi * amal::max(V{0}, sources[id]->emission_radiance);
             if (std::max({exitance.x, exitance.y, exitance.z}) <= 0) continue;
             for (size_t i = 0; i < vertices.size(); ++i)
             {

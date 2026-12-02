@@ -26,6 +26,7 @@ namespace agrb
     {
         std::array<unsigned, 3> vertices;
         amal::vec3 reflectance;
+        amal::vec3 emission_radiance{0.f};
     };
     // All positions are in metres. A distant light stores direction-to-light and lux.
     // A point light stores position and candela.

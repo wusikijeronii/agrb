@@ -35,6 +35,9 @@ namespace agrb
         preview_gi_grid &operator=(preview_gi_grid &&) noexcept;
         void add_triangle(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
                           const amal::vec3 &reflectance);
+        // One-sided linear emitted radiance, independent of reflectance. Supported by Fast GI.
+        void add_triangle(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
+                          const amal::vec3 &reflectance, const amal::vec3 &emission_radiance);
         void bake(std::span<const diffuse_light> lights);
         amal::vec3 sample(amal::vec3 position, amal::vec3 normal) const;
 

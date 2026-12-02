@@ -80,7 +80,7 @@ namespace agrb
 
         struct Patch
         {
-            V p, visibility_origin, normal, rho, exitance;
+            V p, visibility_origin, normal, rho, emission, exitance;
             float area;
             double accumulated_flux;
             size_t id;
@@ -91,6 +91,8 @@ namespace agrb
     struct preview_gi_grid::fast_geometry
     {
         std::vector<detail::Triangle> triangles;
+        // Area-integrated emission per occupied orientation bin. Allocate only if a mesh emits.
+        std::vector<V> emission;
         std::optional<detail::Visibility> tree;
         // One byte per probe for donors active during the last lighting solve. The
         // mapping is stable for a fixed mesh and independent of the light intensities.
@@ -126,6 +128,7 @@ namespace agrb
         {
             _fast = std::make_unique<fast_geometry>();
             _fast->triangles = other._fast->triangles;
+            _fast->emission = other._fast->emission;
         }
     }
 
@@ -168,6 +171,12 @@ namespace agrb
     void preview_gi_grid::add_triangle(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
                                        const V &rho)
     {
+        add_triangle(a, b, c, rho, V{0});
+    }
+
+    void preview_gi_grid::add_triangle(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
+                                       const V &rho, const V &emission_radiance)
+    {
         const Polygon tri{{(a.position - _origin) / _cell_size, (b.position - _origin) / _cell_size,
                            (c.position - _origin) / _cell_size},
                           3};
@@ -181,12 +190,15 @@ namespace agrb
             if (std::abs(normal[i]) > std::abs(normal[axis])) axis = i;
         const unsigned face = 2 * axis + (normal[axis] < 0);
         const V color = finite(rho) ? amal::max(V{0}, amal::min(rho, V{1})) : V{0};
+        const V emission = finite(emission_radiance) ? amal::max(V{0}, emission_radiance) : V{0};
+        const bool emits = _fast && peak(emission) > 0;
         if (_fast)
         {
+            if (emits && _fast->emission.empty()) _fast->emission.resize(6 * _surfaces.size(), V{0});
             _fast->tree.reset();
             _fast->visibility.clear();
             const V ab = p[1] - p[0], ac = p[2] - p[0];
-            _fast->triangles.push_back({p[0], ab, ac, normal, color, 0.5f * amal::length(amal::cross(ab, ac))});
+            _fast->triangles.push_back({p[0], ab, ac, normal, 0.5f * amal::length(amal::cross(ab, ac))});
         }
         auto accumulate = [&](Cell cell, const Polygon &part) {
             auto &bin = _surfaces[index(cell)][face];
@@ -199,6 +211,7 @@ namespace agrb
                 bin.position += (u + v + w) * (area / 3.0f);
                 bin.normal += normal * area;
                 bin.reflectance += color * area;
+                if (emits) _fast->emission[6 * index(cell) + face] += emission * area;
             }
         };
         const auto in_grid = [this](V v) {
@@ -294,7 +307,8 @@ namespace agrb
             front[4].w = amal::dot(sheet.normal, sheet.point);
         }
         starts.back() = planes.size();
-        if (lights.empty()) return;
+        const bool has_emission = _fast && !_fast->emission.empty();
+        if (lights.empty() && !has_emission) return;
 
         // A conservative solid-voxel test self-shadows a curved receiver or a donor
         // viewed at grazing angles. Intersect local surface planes only over the
@@ -358,7 +372,9 @@ namespace agrb
                 if (shadows && blocked(patch.visibility_origin, end)) continue;
                 sum += light.intensity * (cosine / (light.distant ? 1.0f : d2));
             }
-            return sum * patch.rho;
+            // Lambertian emission L contributes exitance pi*L. The transport kernel
+            // divides by pi for both reflected and self-emitted diffuse power.
+            return sum * patch.rho + std::numbers::pi_v<float> * patch.emission;
         };
         std::vector<Patch> candidates;
         double flux = 0;
@@ -367,13 +383,15 @@ namespace agrb
             const V lo{float(i % _dims[0]), float(i / _dims[0] % _dims[1]), float(i / (_dims[0] * _dims[1]))};
             for (const auto &s : _surfaces[i])
             {
-                if (!(s.area > 0) || !(peak(s.reflectance) > 0)) continue;
+                if (!(s.area > 0)) continue;
                 Patch patch{};
                 patch.p = amal::max(lo + V{0.0001f}, amal::min(lo + V{0.9999f}, s.position / s.area));
                 patch.normal = unit(s.normal);
                 patch.rho = s.reflectance / s.area;
                 patch.area = s.area;
                 patch.id = 6 * i + size_t(&s - _surfaces[i].data());
+                patch.emission = has_emission ? _fast->emission[patch.id] / s.area : V{0};
+                if ((lights.empty() || !(peak(s.reflectance) > 0)) && !(peak(patch.emission) > 0)) continue;
                 if (_fast) patch.p = _fast->tree->surface_point(patch.p, patch.normal);
                 patch.visibility_origin = patch.p;
                 patch.exitance = illuminate(patch, false);
