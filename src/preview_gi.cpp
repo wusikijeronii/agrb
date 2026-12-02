@@ -78,6 +78,9 @@ namespace agrb
             }
         }
 
+        V diffuse_color(V rho) { return finite(rho) ? amal::clamp(rho, V{0}, V{1}) : V{0}; }
+        V emitted_color(V Le) { return finite(Le) ? amal::max(Le, V{0}) : V{0}; }
+
         struct Patch
         {
             V p, visibility_origin, normal, rho, emission, exitance;
@@ -90,7 +93,42 @@ namespace agrb
 
     struct preview_gi_grid::fast_geometry
     {
+        struct colors
+        {
+            V rho{0}, emission{0};
+        };
+        struct material
+        {
+            colors value;
+            // Total clipped area of this material in each surface orientation bin.
+            std::unordered_map<size_t, double> area;
+        };
+        std::unordered_map<std::uint64_t, material> materials;
+        std::unordered_map<size_t, colors> bin_colors;
+        bool palette_dirty = false, palette_emits = false;
+        std::uint64_t builds = 0;
+        std::vector<V> receiver_points, donor_points;
         std::vector<detail::Triangle> triangles;
+
+        void update_palette()
+        {
+            if (!palette_dirty) return;
+            bin_colors.clear();
+            palette_emits = false;
+            // Reconstruct from area weights rather than accumulated edit deltas.
+            for (const auto &[id, m] : materials)
+            {
+                palette_emits |= peak(m.value.emission) > 0 && !m.area.empty();
+                for (const auto &[bin, area] : m.area)
+                {
+                    auto &sum = bin_colors[bin];
+                    sum.rho += m.value.rho * float(area);
+                    sum.emission += m.value.emission * float(area);
+                }
+            }
+            palette_dirty = false;
+        }
+
         // Area-integrated emission per occupied orientation bin. Allocate only if a mesh emits.
         std::vector<V> emission;
         std::optional<detail::Visibility> tree;
@@ -129,6 +167,8 @@ namespace agrb
             _fast = std::make_unique<fast_geometry>();
             _fast->triangles = other._fast->triangles;
             _fast->emission = other._fast->emission;
+            _fast->materials = other._fast->materials;
+            _fast->palette_dirty = true;
         }
     }
 
@@ -177,6 +217,33 @@ namespace agrb
     void preview_gi_grid::add_triangle(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
                                        const V &rho, const V &emission_radiance)
     {
+        ingest(a, b, c, rho, emission_radiance, nullptr);
+    }
+
+    void preview_gi_grid::add_triangle(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
+                                       const V &rho, const V &emission_radiance, std::uint64_t material_id)
+    {
+        ingest(a, b, c, rho, emission_radiance, &material_id);
+    }
+
+    bool preview_gi_grid::set_material(std::uint64_t id, const V &rho, const V &emission)
+    {
+        if (!_fast) return false;
+        auto it = _fast->materials.find(id);
+        if (it == _fast->materials.end()) return false;
+        auto &value = it->second.value;
+        const fast_geometry::colors updated{diffuse_color(rho), emitted_color(emission)};
+        if (value.rho == updated.rho && value.emission == updated.emission) return false;
+        value = updated;
+        _fast->palette_dirty = true;
+        return true;
+    }
+
+    std::uint64_t preview_gi_grid::visibility_build_count() const noexcept { return _fast ? _fast->builds : 0; }
+
+    void preview_gi_grid::ingest(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
+                                 const V &rho, const V &emission_radiance, const std::uint64_t *material_id)
+    {
         const Polygon tri{{(a.position - _origin) / _cell_size, (b.position - _origin) / _cell_size,
                            (c.position - _origin) / _cell_size},
                           3};
@@ -189,9 +256,16 @@ namespace agrb
         for (unsigned i = 1; i < 3; ++i)
             if (std::abs(normal[i]) > std::abs(normal[axis])) axis = i;
         const unsigned face = 2 * axis + (normal[axis] < 0);
-        const V color = finite(rho) ? amal::max(V{0}, amal::min(rho, V{1})) : V{0};
-        const V emission = finite(emission_radiance) ? amal::max(V{0}, emission_radiance) : V{0};
-        const bool emits = _fast && peak(emission) > 0;
+        const V color = diffuse_color(rho);
+        const V emission = emitted_color(emission_radiance);
+        fast_geometry::material *tracked = nullptr;
+        if (_fast && material_id)
+        {
+            tracked = &_fast->materials[*material_id];
+            tracked->value = {color, emission};
+            _fast->palette_dirty = true;
+        }
+        const bool emits = _fast && !tracked && peak(emission) > 0;
         if (_fast)
         {
             if (emits && _fast->emission.empty()) _fast->emission.resize(6 * _surfaces.size(), V{0});
@@ -210,7 +284,8 @@ namespace agrb
                 bin.area += area;
                 bin.position += (u + v + w) * (area / 3.0f);
                 bin.normal += normal * area;
-                bin.reflectance += color * area;
+                if (tracked) tracked->area[6 * index(cell) + face] += area;
+                else bin.reflectance += color * area;
                 if (emits) _fast->emission[6 * index(cell) + face] += emission * area;
             }
         };
@@ -260,7 +335,15 @@ namespace agrb
     void preview_gi_grid::bake(std::span<const diffuse_light> lights)
     {
         if (lights.size() > max_lights) throw std::length_error("Too many preview GI lights");
-        if (_fast && !_fast->tree) _fast->tree.emplace(_fast->triangles);
+        const bool new_geometry = _fast && !_fast->tree;
+        if (new_geometry)
+        {
+            _fast->tree.emplace(_fast->triangles);
+            ++_fast->builds;
+            _fast->receiver_points.resize(_surfaces.size());
+            _fast->donor_points.resize(_surfaces.size() * 6);
+        }
+        if (_fast) _fast->update_palette();
         // Surface cells carry two ambient cubes at the area-weighted surface centroid.
         // Integrating on each side preserves thin opaque sheets during interpolation.
         struct Plane
@@ -290,14 +373,21 @@ namespace agrb
             {
                 if (!(bin.area > 0)) continue;
                 const V n = unit(bin.normal), point = bin.position / bin.area;
-                planes.push_back({n, amal::dot(n, point)});
+                if (!_fast) planes.push_back({n, amal::dot(n, point)});
+                if (new_geometry)
+                {
+                    const V lo{float(i % _dims[0]), float(i / _dims[0] % _dims[1]), float(i / (_dims[0] * _dims[1]))};
+                    const V p = amal::clamp(point, lo + V{.0001f}, lo + V{.9999f});
+                    _fast->donor_points[6 * i + size_t(&bin - bins.data())] = _fast->tree->surface_point(p, n);
+                }
                 sheet.point += bin.position;
                 sheet.normal += amal::dot(n, direction) < 0 ? -bin.normal : bin.normal;
                 area += bin.area;
             }
             sheet.point /= area;
             sheet.normal = unit(sheet.normal);
-            if (_fast) sheet.point = _fast->tree->surface_point(sheet.point, sheet.normal);
+            if (new_geometry) _fast->receiver_points[i] = _fast->tree->surface_point(sheet.point, sheet.normal);
+            if (_fast) sheet.point = _fast->receiver_points[i];
             sheets[i] = sheet;
             const size_t back = _field.size();
             _field.resize(back + 6, amal::vec4{0});
@@ -308,7 +398,7 @@ namespace agrb
         }
         starts.back() = planes.size();
         const bool has_emission = _fast && !_fast->emission.empty();
-        if (lights.empty() && !has_emission) return;
+        if (lights.empty() && !has_emission && !(_fast && _fast->palette_emits)) return;
 
         // A conservative solid-voxel test self-shadows a curved receiver or a donor
         // viewed at grazing angles. Intersect local surface planes only over the
@@ -391,8 +481,16 @@ namespace agrb
                 patch.area = s.area;
                 patch.id = 6 * i + size_t(&s - _surfaces[i].data());
                 patch.emission = has_emission ? _fast->emission[patch.id] / s.area : V{0};
-                if ((lights.empty() || !(peak(s.reflectance) > 0)) && !(peak(patch.emission) > 0)) continue;
-                if (_fast) patch.p = _fast->tree->surface_point(patch.p, patch.normal);
+                if (_fast && !_fast->bin_colors.empty())
+                {
+                    if (auto it = _fast->bin_colors.find(patch.id); it != _fast->bin_colors.end())
+                    {
+                        patch.rho += it->second.rho / s.area;
+                        patch.emission += it->second.emission / s.area;
+                    }
+                }
+                if ((lights.empty() || !(peak(patch.rho) > 0)) && !(peak(patch.emission) > 0)) continue;
+                if (_fast) patch.p = _fast->donor_points[patch.id];
                 patch.visibility_origin = patch.p;
                 patch.exitance = illuminate(patch, false);
                 const float brightness = peak(patch.exitance);

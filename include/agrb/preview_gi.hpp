@@ -1,6 +1,7 @@
 #pragma once
 
 #include <agrb/diffuse_bounce.hpp>
+#include <cstdint>
 #include <memory>
 
 namespace agrb
@@ -38,6 +39,14 @@ namespace agrb
         // One-sided linear emitted radiance, independent of reflectance. Supported by Fast GI.
         void add_triangle(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
                           const amal::vec3 &reflectance, const amal::vec3 &emission_radiance);
+        // A stable material ID allows later Fast GI recoloring at fixed geometry.
+        void add_triangle(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
+                          const amal::vec3 &reflectance, const amal::vec3 &emission_radiance,
+                          std::uint64_t material_id);
+        // Returns true when a registered material changed. Call bake() to publish the new field.
+        bool set_material(std::uint64_t material_id, const amal::vec3 &reflectance,
+                          const amal::vec3 &emission_radiance);
+        std::uint64_t visibility_build_count() const noexcept;
         void bake(std::span<const diffuse_light> lights);
         amal::vec3 sample(amal::vec3 position, amal::vec3 normal) const;
 
@@ -53,6 +62,9 @@ namespace agrb
         const std::vector<amal::vec4> &data() const { return _field; }
 
     private:
+        void ingest(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
+                    const amal::vec3 &reflectance, const amal::vec3 &emission_radiance,
+                    const std::uint64_t *material_id);
         struct fast_geometry;
         std::unique_ptr<fast_geometry> _fast;
         struct surface
