@@ -1,3 +1,4 @@
+#include <agrb/photometric_profile.hpp>
 #include <agrb/preview_gi.hpp>
 #include <cmath>
 #include <iostream>
@@ -59,6 +60,63 @@ void test_fast_gi()
     fast.bake(std::span(&stronger, 1));
     if (std::abs(result(fast).x - 2 * open.x) > 1e-5f * open.x)
         throw std::runtime_error("Cached visibility did not preserve linear relighting");
+    auto measure = [&](const agrb::diffuse_light &source) {
+        fast.bake(std::span(&source, 1));
+        return result(fast).x / open.x;
+    };
+    auto spot = light;
+    spot.shape = agrb::diffuse_light_shape::spot;
+    spot.direction = {-1, 0, 0};
+    spot.inner_cos = .95f;
+    spot.outer_cos = .8f;
+    if (std::abs(measure(spot) - 1.f) > 1e-4f) throw std::runtime_error("Spot axis lost peak intensity");
+    spot.position_or_direction.x = 1.f;
+    if (std::abs(measure(spot) - .25f) > .002f)
+        throw std::runtime_error("Spot illumination did not obey inverse square falloff");
+    spot.position_or_direction = light.position_or_direction;
+    spot.direction = {0, 1, 0};
+    if (measure(spot) != 0) throw std::runtime_error("A donor outside the cone received spot light");
+    spot.direction = {-.875f, .48412292f, 0};
+    if (std::abs(measure(spot) - .25f) > .005f) throw std::runtime_error("Spot penumbra differs from direct PBR");
+    auto ies = light;
+    auto profile =
+        agrb::photometric_profile::from_absolute_samples({0, 90, 180}, {0, 180}, {5, 5, 5, 0, 0, 0}, 1.f, 1.f);
+    if (!profile) throw std::runtime_error("Invalid test photometry");
+    ies.ies_profile = std::make_shared<agrb::photometric_profile>(std::move(*profile));
+    ies.direction = {0, 1, 0};
+    ies.reference_axis = {-1, 0, 0};
+    if (std::abs(measure(ies) - 5.f) > .005f) throw std::runtime_error("IES peak was not absolute candela");
+    ies.reference_axis = {1, 0, 0};
+    if (measure(ies) > .005f) throw std::runtime_error("Rotating C0 did not rotate the bounced-light distribution");
+    auto area = light;
+    area.shape = agrb::diffuse_light_shape::rectangle;
+    area.half_axis_u = {0, 0, .02f};
+    area.half_axis_v = {0, .02f, 0};
+    const float emitted = measure(area);
+    if (std::abs(emitted - .0016f) > .00002f) throw std::runtime_error("Far-field rectangle did not scale by its area");
+    area.half_axis_u *= 2.f;
+    if (std::abs(measure(area) / emitted - 2.f) > .03f)
+        throw std::runtime_error("Rectangle dimension did not change GI power");
+    area.intensity *= 2.f;
+    if (std::abs(measure(area) / emitted - 4.f) > .06f)
+        throw std::runtime_error("Rectangle luminance did not change GI power");
+    area.half_axis_u = -area.half_axis_u;
+    if (measure(area) != 0) throw std::runtime_error("Rectangle emitted indirect light on its back side");
+    area.intensity = light.intensity;
+    area.half_axis_u = {0, 0, .7f};
+    area.half_axis_v = {0, .6f, 0};
+    double dense = 0;
+    constexpr int steps = 128;
+    for (int i = 0; i < steps; ++i)
+        for (int j = 0; j < steps; ++j)
+        {
+            const double y = ((i + .5) / steps - .5) * 1.2;
+            const double z = ((j + .5) / steps - .5) * 1.4;
+            const double d2 = .25 + y * y + z * z;
+            dense += .25 / (d2 * d2) * (1.2 * 1.4 / (steps * steps));
+        }
+    if (std::abs(measure(area) - float(dense * .25)) > .002f)
+        throw std::runtime_error("Nearby rectangle disagrees with dense independent integration");
     // Add an opaque triangle pair after a successful solve; all previously visible segments must be invalidated.
     const size_t old = scene.triangles.size();
     scene.rectangle(1, -.055f, .055f, -1, 1, V{0});

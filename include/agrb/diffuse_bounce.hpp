@@ -1,9 +1,10 @@
 #pragma once
 
 #include <agrb/symbol_export.h>
-#include <amal/vector.hpp>
 #include <algorithm>
+#include <amal/vector.hpp>
 #include <array>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -28,10 +29,25 @@ namespace agrb
     };
     // All positions are in metres. A distant light stores direction-to-light and lux.
     // A point light stores position and candela.
+    class photometric_profile;
+    enum class diffuse_light_shape
+    {
+        point,
+        spot,
+        rectangle
+    };
+
     struct diffuse_light
     {
         amal::vec3 position_or_direction, intensity;
-        bool distant;
+        bool distant = false;
+        diffuse_light_shape shape = diffuse_light_shape::point;
+        amal::vec3 direction{0, -1, 0}, reference_axis{1, 0, 0};
+        // Rectangle intensity is RGB luminance in nits; half-axes are in metres.
+        amal::vec3 half_axis_u{}, half_axis_v{};
+        float inner_cos = 1, outer_cos = 0;
+        // Absolute LM-63 candela times RGB intensity (color times user scale).
+        std::shared_ptr<const photometric_profile> ies_profile;
     };
 
     // Returns incident irradiance from a single reflection, without the receiver BRDF.

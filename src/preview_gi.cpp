@@ -8,6 +8,7 @@
 #include <optional>
 #include <stdexcept>
 #include <unordered_map>
+#include "diffuse_illumination.hpp"
 #include "diffuse_visibility.hpp"
 
 namespace agrb
@@ -336,6 +337,14 @@ namespace agrb
             V sum{0.0f};
             for (const auto &light : lights)
             {
+                if (!light.distant && (light.shape != diffuse_light_shape::point || light.ies_profile))
+                {
+                    const float lux = detail::extended_illuminance(
+                        light, _origin + patch.p * _cell_size, patch.normal, shadows,
+                        [&](V delta_m) { return !blocked(patch.visibility_origin, patch.p + delta_m / _cell_size); });
+                    sum += light.intensity * lux;
+                    continue;
+                }
                 const V delta = light.distant ? light.position_or_direction
                                               : light.position_or_direction - (_origin + patch.p * _cell_size);
                 const float d2 = amal::dot(delta, delta);

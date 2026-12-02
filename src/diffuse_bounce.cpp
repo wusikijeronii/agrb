@@ -4,6 +4,7 @@
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
+#include "diffuse_illumination.hpp"
 #include "diffuse_visibility.hpp"
 
 namespace agrb
@@ -56,6 +57,15 @@ namespace agrb
             V direct{0.0f};
             for (const auto &light : lights)
             {
+                if (!light.distant && (light.shape != diffuse_light_shape::point || light.ies_profile))
+                {
+                    const float lux = detail::extended_illuminance(light, p, t.normal, true, [&](V delta) {
+                        const float len = amal::length(delta);
+                        return len > 0 && !visibility.blocked(p, delta / len, len - eps);
+                    });
+                    direct += light.intensity * lux;
+                    continue;
+                }
                 const V delta = light.distant ? light.position_or_direction : light.position_or_direction - p;
                 const float d2 = amal::dot(delta, delta);
                 if (!(d2 > 1e-16f)) continue;
