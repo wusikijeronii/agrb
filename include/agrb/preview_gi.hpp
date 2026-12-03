@@ -12,6 +12,9 @@ namespace agrb
         fast
     };
 
+    enum class diffuse_bake_stage { building_bvh, indirect_lighting };
+    using diffuse_bake_observer = void (*)(diffuse_bake_stage, void *) noexcept;
+
     // Streaming single-bounce irradiance field. Use the same world-space metre bounds
     // and transforms for all triangles and sampling. Each occupied voxel represents
     // an opaque barrier, including black and metallic geometry.
@@ -48,6 +51,8 @@ namespace agrb
                           const amal::vec3 &emission_radiance);
         std::uint64_t visibility_build_count() const noexcept;
         void bake(std::span<const diffuse_light> lights);
+        // Called on the baking thread at stage boundaries; context only needs to outlive this call.
+        void bake(std::span<const diffuse_light> lights, diffuse_bake_observer observer, void *context);
         amal::vec3 sample(amal::vec3 position, amal::vec3 normal) const;
 
         // Geometry chooses the visible side of the surface; shading controls the irradiance lobes.

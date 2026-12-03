@@ -334,15 +334,22 @@ namespace agrb
 
     void preview_gi_grid::bake(std::span<const diffuse_light> lights)
     {
+        bake(lights, nullptr, nullptr);
+    }
+
+    void preview_gi_grid::bake(std::span<const diffuse_light> lights, diffuse_bake_observer observer, void *context)
+    {
         if (lights.size() > max_lights) throw std::length_error("Too many preview GI lights");
         const bool new_geometry = _fast && !_fast->tree;
         if (new_geometry)
         {
+            if (observer) observer(diffuse_bake_stage::building_bvh, context);
             _fast->tree.emplace(_fast->triangles);
             ++_fast->builds;
             _fast->receiver_points.resize(_surfaces.size());
             _fast->donor_points.resize(_surfaces.size() * 6);
         }
+        if (observer) observer(diffuse_bake_stage::indirect_lighting, context);
         if (_fast) _fast->update_palette();
         // Surface cells carry two ambient cubes at the area-weighted surface centroid.
         // Integrating on each side preserves thin opaque sheets during interpolation.

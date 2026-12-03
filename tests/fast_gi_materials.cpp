@@ -39,14 +39,22 @@ void test_fast_gi_materials()
     const agrb::diffuse_light source{{.5f, 0, 0}, V{1}, false};
     const std::span lights(&source, 1);
     auto grid = scene(black, red, true);
-    grid.bake(lights);
+    using Stage = agrb::diffuse_bake_stage;
+    std::vector<Stage> stages;
+    stages.reserve(2);
+    auto observe = [](Stage stage, void *context) noexcept { static_cast<std::vector<Stage> *>(context)->push_back(stage); };
+    grid.bake(lights, observe, &stages);
+    if (stages != std::vector{Stage::building_bvh, Stage::indirect_lighting})
+        throw std::runtime_error("Missing initial bake stages");
     const V receiver{2, 0, 0}, normal{-1, 0, 0};
     const auto first = grid.sample(receiver, normal);
     if (!(first.x > 0 && first.z == 0)) throw std::runtime_error("Missing initial red illumination");
     auto check = [&](Material a, Material b, std::span<const agrb::diffuse_light> L) {
         grid.set_material(first_id, a.rho, a.Le);
         grid.set_material(second_id, b.rho, b.Le);
-        grid.bake(L);
+        stages.clear();
+        grid.bake(L, observe, &stages);
+        if (stages != std::vector{Stage::indirect_lighting}) throw std::runtime_error("Spurious BVH progress");
         auto cold = scene(a, b, false);
         cold.bake(L);
         if (grid.visibility_build_count() != 1 || grid.data().size() != cold.data().size())
