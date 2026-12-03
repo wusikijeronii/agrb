@@ -226,6 +226,13 @@ namespace agrb
         ingest(a, b, c, rho, emission_radiance, &material_id);
     }
 
+    void preview_gi_grid::add_textured_triangle(const diffuse_vertex &a, const diffuse_vertex &b,
+                                                const diffuse_vertex &c, const std::array<amal::vec2, 3> &uv,
+                                                const diffuse_texture_material &material)
+    {
+        ingest(a, b, c, V{0}, material.emission_radiance, nullptr, &uv, &material);
+    }
+
     bool preview_gi_grid::set_material(std::uint64_t id, const V &rho, const V &emission)
     {
         if (!_fast) return false;
@@ -242,7 +249,8 @@ namespace agrb
     std::uint64_t preview_gi_grid::visibility_build_count() const noexcept { return _fast ? _fast->builds : 0; }
 
     void preview_gi_grid::ingest(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
-                                 const V &rho, const V &emission_radiance, const std::uint64_t *material_id)
+                                 const V &rho, const V &emission_radiance, const std::uint64_t *material_id,
+                                 const std::array<amal::vec2, 3> *uv, const diffuse_texture_material *maps)
     {
         const Polygon tri{{(a.position - _origin) / _cell_size, (b.position - _origin) / _cell_size,
                            (c.position - _origin) / _cell_size},
@@ -274,6 +282,18 @@ namespace agrb
             const V ab = p[1] - p[0], ac = p[2] - p[0];
             _fast->triangles.push_back({p[0], ab, ac, normal, 0.5f * amal::length(amal::cross(ab, ac))});
         }
+        // Map a clipped point back to the authored UV triangle using its largest projected area.
+        const unsigned x = (axis + 1) % 3, y = (axis + 2) % 3;
+        amal::vec2 grad_x{0}, grad_y{0};
+        if (maps)
+        {
+            const V e1 = p[1] - p[0], e2 = p[2] - p[0];
+            const auto t1 = (*uv)[1] - (*uv)[0], t2 = (*uv)[2] - (*uv)[0];
+            const float det = e1[x] * e2[y] - e2[x] * e1[y];
+            grad_x = (t1 * e2[y] - t2 * e1[y]) / det;
+            grad_y = (t2 * e1[x] - t1 * e2[x]) / det;
+        }
+        auto texcoord = [&](V q) { return (*uv)[0] + grad_x * (q[x] - p[0][x]) + grad_y * (q[y] - p[0][y]); };
         auto accumulate = [&](Cell cell, const Polygon &part) {
             auto &bin = _surfaces[index(cell)][face];
             for (unsigned i = 2; i < part.count; ++i)
@@ -284,6 +304,31 @@ namespace agrb
                 bin.area += area;
                 bin.position += (u + v + w) * (area / 3.0f);
                 bin.normal += normal * area;
+                if (maps)
+                {
+                    const auto a = texcoord(u), b = texcoord(v), c = texcoord(w);
+                    const auto span = (amal::max(a, amal::max(b, c)) - amal::min(a, amal::min(b, c))) * 0.5f;
+                    // Three interior area samples with prefiltered footprints approximate the
+                    // product of albedo and dielectric weight, including high-frequency tiling.
+                    const auto center = (a + b + c) / 3.f;
+                    for (const auto corner : {a, b, c})
+                    {
+                        const auto st = (corner + center) * .5f;
+                        const V base = maps->albedo_map ? maps->albedo_map->sample(st, span, true) : V{1};
+                        const float metal = maps->metallic_roughness_map
+                                                ? maps->metallic_roughness_map->sample(st, span, false).z
+                                                : 1.f;
+                        bin.reflectance +=
+                            diffuse_reflectance(maps->base_color * base, maps->metallic * metal) * (area / 3.f);
+                        if (emits)
+                        {
+                            const V radiance = maps->emission_map ? maps->emission_map->sample(st, span, true) : V{1};
+                            _fast->emission[6 * index(cell) + face] +=
+                                emitted_color(emission * radiance) * (area / 3.f);
+                        }
+                    }
+                    continue;
+                }
                 if (tracked) tracked->area[6 * index(cell) + face] += area;
                 else bin.reflectance += color * area;
                 if (emits) _fast->emission[6 * index(cell) + face] += emission * area;

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <agrb/diffuse_bounce.hpp>
+#include <agrb/diffuse_texture.hpp>
 #include <cstdint>
 #include <memory>
 
@@ -46,6 +46,9 @@ namespace agrb
         void add_triangle(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
                           const amal::vec3 &reflectance, const amal::vec3 &emission_radiance,
                           std::uint64_t material_id);
+        // Samples each clipped surface patch during ingestion; no texture is retained by the grid.
+        void add_textured_triangle(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
+                                   const std::array<amal::vec2, 3> &uv, const diffuse_texture_material &material);
         // Returns true when a registered material changed. Call bake() to publish the new field.
         bool set_material(std::uint64_t material_id, const amal::vec3 &reflectance,
                           const amal::vec3 &emission_radiance);
@@ -69,7 +72,8 @@ namespace agrb
     private:
         void ingest(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
                     const amal::vec3 &reflectance, const amal::vec3 &emission_radiance,
-                    const std::uint64_t *material_id);
+                    const std::uint64_t *material_id, const std::array<amal::vec2, 3> *uv = nullptr,
+                    const diffuse_texture_material *maps = nullptr);
         struct fast_geometry;
         std::unique_ptr<fast_geometry> _fast;
         struct surface
