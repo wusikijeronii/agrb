@@ -22,7 +22,7 @@ namespace agrb
     {
     public:
         static constexpr unsigned max_axis_cells = 24;
-        static constexpr unsigned max_lights = 17;
+        static constexpr unsigned max_lights = 18;
         static constexpr size_t max_values(unsigned resolution)
         {
             const size_t n = size_t(resolution) + 3;
