@@ -163,12 +163,12 @@ namespace agrb
         }
     } // namespace
 
-    daylight_sun evaluate_daylight_sun(float elevation, float azimuth, float turbidity)
+    static daylight_sun atmospheric_emitter(float elevation, float azimuth, float turbidity)
     {
-        elevation = std::clamp(elevation, 0.f, pi / 2);
+        elevation = std::clamp(elevation, -pi / 2, pi / 2);
         const float y = std::sin(elevation), horizontal = std::cos(elevation);
         // Kasten-Young relative optical air mass, RGB approximation of Rayleigh and aerosol extinction.
-        const float mass = 1 / (y + .50572f * std::pow(6.07995f + elevation * 180 / pi, -1.6364f));
+        const float mass = 1 / (std::max(0.f, y) + .50572f * std::pow(6.07995f + std::max(0.f, elevation) * 180 / pi, -1.6364f));
         const float beta = .04608f * std::clamp(turbidity, 2.f, 10.f) - .04586f;
         auto transmittance = [&](float wavelength) {
             return std::exp(-mass * (.008735f * std::pow(wavelength, -4.08f) + beta * std::pow(wavelength, -1.3f)));
@@ -178,6 +178,84 @@ namespace agrb
         return {{horizontal * std::sin(azimuth), y, horizontal * std::cos(azimuth)},
                 rgb / std::max(luminance, 1.e-20f),
                 127500.f * luminance};
+    }
+
+    namespace
+    {
+        float disk_above_horizon(float elevation, float radius)
+        {
+            if (elevation >= radius) return 1;
+            if (elevation <= -radius) return 0;
+            const float y = elevation / radius;
+            return (std::acos(-y) + y * std::sqrt(1 - y * y)) / pi;
+        }
+
+        float visible_sun(double sun, double moon, double separation)
+        {
+            if (separation >= sun + moon) return 1;
+            if (separation <= std::abs(sun - moon))
+                return moon >= sun ? 0.f : float(1 - (moon * moon) / (sun * sun));
+            // Intersection of two apparent circular disks in their local tangent plane.
+            const double d2 = separation * separation, s2 = sun * sun, m2 = moon * moon;
+            const double a = std::acos(std::clamp((d2 + s2 - m2) / (2 * separation * sun), -1., 1.));
+            const double b = std::acos(std::clamp((d2 + m2 - s2) / (2 * separation * moon), -1., 1.));
+            const double area = s2 * a + m2 * b - separation * sun * std::sin(a);
+            return float(std::clamp(1 - area / (std::numbers::pi * s2), 0., 1.));
+        }
+    }
+
+    daylight_sun evaluate_daylight_sun(float elevation, float azimuth, float turbidity)
+    {
+        auto sun = atmospheric_emitter(elevation, azimuth, turbidity);
+        sun.illuminance_lux *= disk_above_horizon(elevation, .00465f);
+        return sun;
+    }
+
+    daylight_bodies evaluate_daylight_bodies(float sun_elevation, float sun_azimuth, float turbidity,
+        float sun_radius, bool moon_enabled, float moon_elevation, float moon_azimuth, float moon_radius,
+        float moon_phase)
+    {
+        daylight_bodies bodies{};
+        auto &sun = bodies.sun;
+        auto &moon = bodies.moon;
+        sun = atmospheric_emitter(sun_elevation, sun_azimuth, turbidity);
+        moon = atmospheric_emitter(moon_elevation, moon_azimuth, turbidity);
+        bodies.unobscured_sun_lux = sun.illuminance_lux;
+        // Full moon near the zenith is approximately 0.25 lx at sea level in clear air.
+        bodies.unobscured_full_moon_lux = moon_enabled ? moon.illuminance_lux * (.32f / 127500.f) : 0;
+        const float cosine = std::clamp(amal::dot(sun.direction, moon.direction), -1.f, 1.f);
+        const float separation = std::atan2(amal::length(amal::cross(sun.direction, moon.direction)), cosine);
+        bodies.solar_visible_fraction = moon_enabled ? visible_sun(sun_radius, moon_radius, separation) : 1.f;
+        bodies.moon_illuminated_fraction = moon_phase < 0 ? .5f * (1 - cosine) : std::clamp(moon_phase, 0.f, 1.f);
+        const float alpha = std::acos(2 * bodies.moon_illuminated_fraction - 1);
+        // Integrated Lambert sphere, consistent with the terminator drawn on the resolved disk.
+        const float phase_law = std::max(0.f, (std::sin(alpha) + (pi - alpha) * std::cos(alpha)) / pi);
+        sun.illuminance_lux *= disk_above_horizon(sun_elevation, sun_radius) * bodies.solar_visible_fraction;
+        moon.illuminance_lux = bodies.unobscured_full_moon_lux * disk_above_horizon(moon_elevation, moon_radius) * phase_law;
+        return bodies;
+    }
+
+    Vec daylight_temperature_color(float kelvin)
+    {
+        // Blackbody spectrum integrated against the CIE 1931 2-degree observer, 400–700 nm at 20 nm steps.
+        static constexpr Vec observer[] = {
+            {.01431f,.000396f,.06785f},{.13438f,.004f,.6456f},{.34828f,.023f,1.74706f},
+            {.2908f,.06f,1.6692f},{.09564f,.13902f,.81295f},{.0049f,.323f,.272f},
+            {.06327f,.71f,.07825f},{.2904f,.954f,.0203f},{.5945f,.995f,.0039f},
+            {.9163f,.87f,.00165f},{1.0622f,.631f,.0008f},{.85445f,.381f,.00019f},
+            {.4479f,.175f,.00002f},{.1649f,.061f,0},{.04677f,.017f,0},{.01136f,.004102f,0}};
+        Vec xyz{0};
+        for (unsigned i = 0; i < std::size(observer); ++i)
+        {
+            const double wavelength = .4 + .02 * i;
+            const double power = 1.0 / (std::pow(wavelength, 5) *
+                std::expm1(14387.77 / (wavelength * std::clamp(kelvin, 1000.f, 40000.f))));
+            xyz += observer[i] * float(power);
+        }
+        const Vec rgb{std::max(0.f, 3.24045f * xyz.x - 1.53714f * xyz.y - .49853f * xyz.z),
+            std::max(0.f, -.96927f * xyz.x + 1.87601f * xyz.y + .04156f * xyz.z),
+            std::max(0.f, .05564f * xyz.x - .20403f * xyz.y + 1.05723f * xyz.z)};
+        return rgb / amal::dot(rgb, Vec{.2126f,.7152f,.0722f});
     }
 
     daylight_maps bake_daylight(float elevation, float turbidity)

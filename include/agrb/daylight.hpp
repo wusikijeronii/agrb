@@ -13,6 +13,19 @@ namespace agrb
     };
     AGRB_EXPORT daylight_sun evaluate_daylight_sun(float elevation, float azimuth, float turbidity);
 
+    struct daylight_bodies
+    {
+        daylight_sun sun, moon; // Irradiance after horizon clipping, phase and eclipse.
+        float unobscured_sun_lux, unobscured_full_moon_lux;
+        float solar_visible_fraction; // Fraction unobscured by the moon (horizon excluded).
+        float moon_illuminated_fraction;
+    };
+    AGRB_EXPORT daylight_bodies evaluate_daylight_bodies(float sun_elevation, float sun_azimuth, float turbidity,
+        float sun_radius, bool moon_enabled, float moon_elevation, float moon_azimuth, float moon_radius,
+        float moon_phase = -1.f);
+    // Planckian white point in linear sRGB, normalized to unit luminance.
+    AGRB_EXPORT amal::vec3 daylight_temperature_color(float kelvin);
+
     // Vulkan face order, RGBA16F, cosine-convolved E/pi and GGX-prefiltered radiance.
     // Azimuth zero points towards +Z. The emitter disk is kept out of both maps.
     struct daylight_maps

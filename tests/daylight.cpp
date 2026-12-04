@@ -13,6 +13,18 @@ void test_daylight()
           haze.illuminance_lux < noon.illuminance_lux && low.color.x / low.color.z > noon.color.x / noon.color.z &&
           east.direction.x > .99f && std::abs(east.illuminance_lux - low.illuminance_lux) < 1))
         throw std::runtime_error("daylight optical attenuation or orientation");
+    auto bodies = [](float separation, float radius, float phase = -1.f) {
+        return agrb::evaluate_daylight_bodies(.5f, 0, 2.5f, .005f, true, .5f + separation, 0, radius, phase);
+    };
+    const auto full = bodies(0, .006f), partial = bodies(.005f, .005f), annular = bodies(0, .0025f);
+    if (!(full.sun.illuminance_lux == 0 && full.moon_illuminated_fraction < 1.e-6f &&
+          full.unobscured_sun_lux > 0 && std::abs(partial.solar_visible_fraction - .609f) < .001f &&
+          std::abs(annular.solar_visible_fraction - .75f) < .0001f && bodies(.02f, .005f).solar_visible_fraction == 1))
+        throw std::runtime_error("incorrect apparent disk overlap");
+    if (!(bodies(.01f,.005f,1).moon.illuminance_lux > .1f && bodies(0,.005f,0).moon.illuminance_lux == 0))
+        throw std::runtime_error("moon phase illumination");
+    const auto warm = agrb::daylight_temperature_color(2400), cool = agrb::daylight_temperature_color(9000);
+    if (!(warm.x > warm.z && cool.z > cool.x)) throw std::runtime_error("incorrect color temperature");
     for (float t : {2.f, 10.f})
         for (float h : {0.f, .55f, 1.5707963f})
         {
