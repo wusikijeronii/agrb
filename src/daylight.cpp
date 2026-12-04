@@ -1,0 +1,225 @@
+#include <agrb/daylight.hpp>
+#include <algorithm>
+#include <amal/geometric.hpp>
+#include <amal/half.hpp>
+#include <array>
+#include <cmath>
+#include <numbers>
+
+namespace agrb
+{
+    namespace
+    {
+        using Vec = amal::vec3;
+        constexpr float pi = std::numbers::pi_v<float>;
+        constexpr unsigned side = daylight_maps::specular_size;
+
+        // Preetham, Shirley & Smits, SIGGRAPH 1999, Appendix A (doi:10.1145/311535.311545).
+        struct Perez
+        {
+            float a, b, c, d, e;
+            float operator()(float height, float angle, float cosine) const
+            {
+                return (1 + a * std::exp(b / std::max(height, .01f))) *
+                       (1 + c * std::exp(d * angle) + e * cosine * cosine);
+            }
+        };
+
+        struct Sky
+        {
+            Vec sun, scale;
+            std::array<Perez, 3> laws;
+            Sky(float elevation, float t)
+            {
+                sun = {0, std::sin(elevation), std::cos(elevation)};
+                const float z = pi / 2 - elevation, z2 = z * z, z3 = z2 * z;
+                const float x = (.00165f * z3 - .00374f * z2 + .00208f * z) * t * t +
+                                (-.02902f * z3 + .06377f * z2 - .03202f * z + .00394f) * t + .11693f * z3 -
+                                .21196f * z2 + .06052f * z + .25885f;
+                const float y = (.00275f * z3 - .00610f * z2 + .00316f * z) * t * t +
+                                (-.04214f * z3 + .08970f * z2 - .04153f * z + .00515f) * t + .15346f * z3 -
+                                .26756f * z2 + .06669f * z + .26688f;
+                const float Y = 1000 * ((4.0453f * t - 4.9710f) * std::tan((4.f / 9 - t / 120) * (pi - 2 * z)) -
+                                        .2155f * t + 2.4192f);
+                laws = {{{-.0193f * t - .2592f, -.0665f * t + .0008f, -.0004f * t + .2125f, -.0641f * t - .8989f,
+                          -.0033f * t + .0452f},
+                         {-.0167f * t - .2608f, -.0950f * t + .0092f, -.0079f * t + .2102f, -.0441f * t - 1.6537f,
+                          -.0109f * t + .0529f},
+                         {.1787f * t - 1.463f, -.3554f * t + .4275f, -.0227f * t + 5.3251f, .1206f * t - 2.5771f,
+                          -.067f * t + .3703f}}};
+                scale = {x / laws[0](1, z, sun.y), y / laws[1](1, z, sun.y), Y / laws[2](1, z, sun.y)};
+            }
+            Vec operator()(Vec dir) const
+            {
+                const float c = std::clamp(amal::dot(dir, sun), -1.f, 1.f), g = std::acos(c);
+                const float x = scale.x * laws[0](dir.y, g, c), y = scale.y * laws[1](dir.y, g, c);
+                const float Y = scale.z * laws[2](dir.y, g, c), X = Y * x / std::max(.01f, y),
+                            Z = Y * (1 - x - y) / std::max(.01f, y);
+                return {std::max(0.f, 3.24045f * X - 1.53714f * Y - .49853f * Z),
+                        std::max(0.f, -.96927f * X + 1.87601f * Y + .04156f * Z),
+                        std::max(0.f, .05564f * X - .20403f * Y + 1.05723f * Z)};
+            }
+        };
+
+        Vec direction(unsigned face, unsigned x, unsigned y, unsigned size)
+        {
+            const float s = (2 * x + 1.f) / size - 1, t = (2 * y + 1.f) / size - 1;
+            const Vec d[] = {{1, -t, -s}, {-1, -t, s}, {s, 1, t}, {s, -1, -t}, {s, -t, 1}, {-s, -t, -1}};
+            return amal::normalize(d[face]);
+        }
+
+        std::uint16_t texel(Vec d)
+        {
+            const float x = std::abs(d.x), y = std::abs(d.y), z = std::abs(d.z);
+            unsigned face;
+            float s, t;
+            if (x >= y && x >= z)
+            {
+                face = d.x > 0 ? 0 : 1;
+                s = (d.x > 0 ? -d.z : d.z) / x;
+                t = -d.y / x;
+            }
+            else if (y >= z)
+            {
+                face = d.y > 0 ? 2 : 3;
+                s = d.x / y;
+                t = (d.y > 0 ? d.z : -d.z) / y;
+            }
+            else
+            {
+                face = d.z > 0 ? 4 : 5;
+                s = (d.z > 0 ? d.x : -d.x) / z;
+                t = -d.y / z;
+            }
+            auto index = [](float u) { return std::clamp(int((u + 1) * side * .5f), 0, int(side) - 1); };
+            return static_cast<std::uint16_t>((face * side + index(t)) * side + index(s));
+        }
+
+        struct Tap
+        {
+            std::uint16_t index;
+            float weight;
+        };
+        struct Filter
+        {
+            unsigned samples;
+            std::vector<Tap> taps;
+            Filter(unsigned size, float roughness, bool diffuse)
+            {
+                std::vector<Vec> directions;
+                std::vector<float> weights;
+                const unsigned count = diffuse ? 128 : 64;
+                const float a2 = std::pow(roughness, 4.f);
+                float total = 0;
+                for (unsigned i = 0; i < count; ++i)
+                {
+                    float v = 0;
+                    for (unsigned k = i, bit = 1; k; k >>= 1, ++bit)
+                        if (k & 1) v += std::ldexp(1.f, -int(bit));
+                    const float u = (i + .5f) / count;
+                    const float h2 = (1 - u) / (1 + (a2 - 1) * u);
+                    const float z = diffuse ? std::sqrt(1 - u) : 2 * h2 - 1;
+                    if (z <= 0) continue;
+                    const float r = std::sqrt(std::max(0.f, 1 - z * z));
+                    directions.push_back({r * std::cos(2 * pi * v), r * std::sin(2 * pi * v), z});
+                    weights.push_back(diffuse ? 1 : z);
+                    total += weights.back();
+                }
+                samples = unsigned(weights.size());
+                taps.reserve(6 * size * size * samples);
+                for (unsigned f = 0; f < 6; ++f)
+                    for (unsigned y = 0; y < size; ++y)
+                        for (unsigned x = 0; x < size; ++x)
+                        {
+                            const Vec n = direction(f, x, y, size);
+                            const Vec tangent =
+                                amal::normalize(amal::cross(std::abs(n.y) < .99f ? Vec{0, 1, 0} : Vec{1, 0, 0}, n));
+                            const Vec b = amal::cross(n, tangent);
+                            for (unsigned j = 0; j < samples; ++j)
+                            {
+                                const Vec p = directions[j];
+                                taps.push_back({texel(tangent * p.x + b * p.y + n * p.z), weights[j] / total});
+                            }
+                        }
+            }
+        };
+        void append(std::vector<std::uint16_t> &dst, Vec value)
+        {
+            for (float c : {value.x, value.y, value.z, 1.f})
+                dst.push_back(amal::half{std::clamp(c, 0.f, 65504.f)}.data);
+        }
+        void filter(std::vector<std::uint16_t> &dst, const Filter &kernel, const std::vector<Vec> &base)
+        {
+            for (size_t i = 0; i < kernel.taps.size(); i += kernel.samples)
+            {
+                Vec sum{0};
+                for (unsigned j = 0; j < kernel.samples; ++j)
+                {
+                    const auto &tap = kernel.taps[i + j];
+                    sum += base[tap.index] * tap.weight;
+                }
+                append(dst, sum);
+            }
+        }
+    } // namespace
+
+    daylight_sun evaluate_daylight_sun(float elevation, float azimuth, float turbidity)
+    {
+        elevation = std::clamp(elevation, 0.f, pi / 2);
+        const float y = std::sin(elevation), horizontal = std::cos(elevation);
+        // Kasten-Young relative optical air mass, RGB approximation of Rayleigh and aerosol extinction.
+        const float mass = 1 / (y + .50572f * std::pow(6.07995f + elevation * 180 / pi, -1.6364f));
+        const float beta = .04608f * std::clamp(turbidity, 2.f, 10.f) - .04586f;
+        auto transmittance = [&](float wavelength) {
+            return std::exp(-mass * (.008735f * std::pow(wavelength, -4.08f) + beta * std::pow(wavelength, -1.3f)));
+        };
+        const Vec rgb{transmittance(.65f), transmittance(.55f), transmittance(.45f)};
+        const float luminance = amal::dot(rgb, Vec{.2126f, .7152f, .0722f});
+        return {{horizontal * std::sin(azimuth), y, horizontal * std::cos(azimuth)},
+                rgb / std::max(luminance, 1.e-20f),
+                127500.f * luminance};
+    }
+
+    daylight_maps bake_daylight(float elevation, float turbidity)
+    {
+        elevation = std::clamp(elevation, 0.f, pi / 2);
+        const Sky sky(elevation, std::clamp(turbidity, 2.f, 10.f));
+        const auto sun = evaluate_daylight_sun(elevation, 0, turbidity);
+        std::vector<Vec> base(6 * side * side);
+        Vec ground{0};
+        float weight = 0;
+        for (unsigned f = 0; f < 6; ++f)
+            for (unsigned y = 0; y < side; ++y)
+                for (unsigned x = 0; x < side; ++x)
+                {
+                    const Vec d = direction(f, x, y, side);
+                    if (d.y <= 0) continue;
+                    const float major = std::max({std::abs(d.x), std::abs(d.y), std::abs(d.z)});
+                    const float w = d.y * major * major * major; // Relative solid angle times projected cosine.
+                    auto &value = base[(f * side + y) * side + x];
+                    value = sky(d);
+                    ground += value * w;
+                    weight += w;
+                }
+        ground = (ground / weight + sun.color * (sun.illuminance_lux * sun.direction.y / pi)) * .15f;
+        daylight_maps maps;
+        for (unsigned f = 0; f < 6; ++f)
+            for (unsigned y = 0; y < side; ++y)
+                for (unsigned x = 0; x < side; ++x)
+                {
+                    auto &value = base[(f * side + y) * side + x];
+                    if (direction(f, x, y, side).y < 0) value = ground;
+                    append(maps.specular, value);
+                }
+        static const auto kernels = [] {
+            std::vector<Filter> result;
+            for (unsigned i = 1; i < daylight_maps::levels; ++i)
+                result.emplace_back(side >> i, float(i) / (daylight_maps::levels - 1), false);
+            return result;
+        }();
+        static const Filter irradiance(daylight_maps::diffuse_size, 1, true);
+        for (const auto &kernel : kernels) filter(maps.specular, kernel, base);
+        filter(maps.diffuse, irradiance, base);
+        return maps;
+    }
+} // namespace agrb
