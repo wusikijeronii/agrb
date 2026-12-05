@@ -64,7 +64,7 @@ namespace agrb
 
         // Ground observer, spherical atmosphere, distances in kilometres. The first bounce
         // retains the Rayleigh and aerosol phase functions. For further bounces, integrate
-        // the first two incident scattering orders over solid angle at altitude (isotropic closure).
+        // the incident scattering orders over solid angle at altitude (isotropic closure).
         struct Atmosphere
         {
             static constexpr float earth = 6371.f, top = 80.f;
@@ -167,8 +167,16 @@ namespace agrb
             explicit TwilightDiffuse(const Atmosphere &air)
             {
                 light = angular_average<true>(air, [](float, float) { return Vec{0}; });
-                const Field secondary = angular_average<false>(air, *this);
-                for (std::size_t i = 0; i < light.size(); ++i) light[i] += secondary[i];
+                // Successive scattering orders dominate once the sunlit atmosphere is hidden
+                // behind the terrestrial limb. Bound transport work at bake time; the final
+                // directional integration adds one more order at the camera.
+                Field total = light;
+                for (int order = 2; order <= 5; ++order)
+                {
+                    light = angular_average<false>(air, *this);
+                    for (size_t i = 0; i < light.size(); ++i) total[i] += light[i];
+                }
+                light = total;
             }
 
             template <bool include_sun, class Diffuse>

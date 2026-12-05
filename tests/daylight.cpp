@@ -59,6 +59,17 @@ void test_daylight()
         if (!(sunset_horizon.x > sunset_horizon.z && sunset_horizon.y > 4 * opposite_horizon.y))
             throw std::runtime_error("missing localized sunward afterglow");
     }
+    {
+        const auto late = agrb::bake_daylight(-17.f * .0174532925f, 2.f);
+        auto channel = [&](unsigned face, unsigned y, unsigned c) {
+            return float(amal::half(late.specular[4 * ((face * 32 + y) * 32 + 16) + c]));
+        };
+        // At late twilight the Sun is fully below the limb for the nearby air. Multiply
+        // scattered skylight retains a directional, cool band above the western horizon.
+        if (!(channel(4, 14, 2) > 1.6f * channel(4, 14, 0) && channel(4, 14, 1) > 1.4f * channel(4, 10, 1) &&
+              channel(4, 14, 1) > 1.5f * channel(5, 14, 1)))
+            throw std::runtime_error("missing late twilight western gradient");
+    }
     if (agrb::evaluate_daylight_sun(-.01f, 0, 2).illuminance_lux != 0)
         throw std::runtime_error("sun shining through the ground");
     for (float t : {2.f, 10.f})
