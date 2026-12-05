@@ -37,6 +37,28 @@ void test_daylight()
             throw std::runtime_error("missing twilight falloff or warm solar horizon");
         last_zenith = zenith;
     }
+    {
+        const auto dusk = agrb::bake_daylight(-7.f * .0174532925f, 2.f);
+        auto sky_rgb = [&](unsigned face, unsigned x, unsigned y) {
+            amal::vec3 rgb;
+            const auto start = 4 * ((face * 32 + y) * 32 + x);
+            for (unsigned c = 0; c < 3; ++c) rgb[c] = float(amal::half(dusk.specular[start + c]));
+            return rgb;
+        };
+        // Western upper sky in the waterfront camera (~19 degrees over the western horizon);
+        // also check both flanks, the antisolar direction, and the zenith in scene-linear HDR.
+        for (unsigned face : {0u, 1u, 2u, 4u, 5u})
+            for (unsigned x : {7u, 16u, 24u})
+            {
+                const auto sky = sky_rgb(face, x, 10);
+                if (!(sky.z > 1.25f * sky.y && sky.y > sky.x))
+                    throw std::runtime_error("missing blue-hour scattering away from the twilight horizon");
+            }
+        const auto sunset_horizon = sky_rgb(4, 16, 15);
+        const auto opposite_horizon = sky_rgb(5, 16, 15);
+        if (!(sunset_horizon.x > sunset_horizon.z && sunset_horizon.y > 4 * opposite_horizon.y))
+            throw std::runtime_error("missing localized sunward afterglow");
+    }
     if (agrb::evaluate_daylight_sun(-.01f, 0, 2).illuminance_lux != 0)
         throw std::runtime_error("sun shining through the ground");
     for (float t : {2.f, 10.f})

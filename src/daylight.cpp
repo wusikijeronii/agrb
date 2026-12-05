@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <optional>
 
 namespace agrb
 {
@@ -61,71 +62,186 @@ namespace agrb
             }
         };
 
-        // Ground observer, spherical atmosphere, distances in km. Rayleigh/Mie single scattering
-        // follows Bruneton & Neyret (2008); a small diffuse term approximates multiple scattering.
+        // Ground observer, spherical atmosphere, distances in kilometres. The first bounce
+        // retains the Rayleigh and aerosol phase functions. For further bounces, integrate
+        // the first two incident scattering orders over solid angle at altitude (isotropic closure).
+        struct Atmosphere
+        {
+            static constexpr float earth = 6371.f, top = 80.f;
+            static constexpr float rayleigh_height = 8.f, aerosol_height = 1.2f;
+            static constexpr Vec rayleigh{.0058f, .0135f, .0331f};
+            // Broad visible-band Chappuis absorption, normalized to a 300 DU vertical column.
+            // See the ozone spectrum/profile in Bruneton (2017), reference atmosphere.
+            static constexpr Vec ozone_absorption{.00195f, .00180f, .000085f};
+            float aerosol;
+
+            explicit Atmosphere(float turbidity) : aerosol((.04608f * turbidity - .04586f) / aerosol_height) {}
+
+            static float outward_column(float mu, float density, float scale)
+            {
+                const float tangent = std::sqrt(2 * scale / (pi * earth));
+                return density * scale / (mu + tangent * std::exp(-mu / tangent));
+            }
+
+            // Distance through a spherical layer bounded by radius earth+boundary.
+            static float inside_shell(float h, float projection, float boundary)
+            {
+                const float chord2 = projection * projection + (boundary - h) * (2 * earth + boundary + h);
+                if (chord2 <= 0) return 0;
+                const float half = std::sqrt(chord2);
+                return std::max(0.f, half - projection) - std::max(0.f, -half - projection);
+            }
+
+            static float ozone_column(float h, float projection)
+            {
+                // Three nested shells integrate the triangular 10ï¿½40 km stratospheric ozone
+                // profile, including both sides of the tangent point on a twilight solar path.
+                return (inside_shell(h, projection, 37.5f) - inside_shell(h, projection, 12.5f) +
+                        inside_shell(h, projection, 32.5f) - inside_shell(h, projection, 17.5f) +
+                        inside_shell(h, projection, 27.5f) - inside_shell(h, projection, 22.5f)) /
+                       3;
+            }
+
+            static float ozone_density(float h) { return std::max(0.f, 1 - std::abs(h - 25.f) / 15.f); }
+
+            static float sunlight_column(float mu, float tangent_altitude, float density, float scale)
+            {
+                const float outward = outward_column(std::abs(mu), density, scale);
+                return mu >= 0 ? outward : 2 * outward_column(0, std::exp(-tangent_altitude / scale), scale) - outward;
+            }
+
+            static Vec transmit(Vec depth) { return {std::exp(-depth.x), std::exp(-depth.y), std::exp(-depth.z)}; }
+
+            template <unsigned steps, bool include_sun = true, class Diffuse>
+            Vec integrate(float origin_h, float view_mu, float sun_mu, float cosine, const Diffuse &diffuse) const
+            {
+                const float rayleigh_phase = (3 / (16 * pi)) * (1 + cosine * cosine);
+                constexpr float g = .76f;
+                const float mie_phase = (1 - g * g) / (4 * pi * std::pow(1 + g * g - 2 * g * cosine, 1.5f));
+                const float origin_r = earth + origin_h, projection = origin_r * view_mu;
+                const float delta_top = (top - origin_h) * (2 * earth + top + origin_h);
+                float distance = std::sqrt(projection * projection + delta_top) - projection;
+                const float ground_disc = projection * projection - origin_h * (2 * earth + origin_h);
+                if (view_mu < 0 && ground_disc >= 0)
+                    distance = origin_h * (2 * earth + origin_h) / (-projection + std::sqrt(ground_disc));
+
+                Vec sum{0}, view_depth{0};
+                for (unsigned i = 0; i < steps; ++i)
+                {
+                    const float dt = distance * (2 * i + 1) / (steps * steps);
+                    const float t = distance * (i * i + i + .5f) / (steps * steps);
+                    const float delta = t * (t + 2 * projection);
+                    const float r = std::sqrt(origin_r * origin_r + delta);
+                    const float h = std::max(0.f, origin_h + delta / (origin_r + r));
+                    const float dr = std::exp(-h / rayleigh_height), da = std::exp(-h / aerosol_height);
+                    const float mu = (origin_r * sun_mu + t * cosine) / r;
+                    const float tangent_h = h - r * mu * mu / (1 + std::sqrt(std::max(0.f, 1 - mu * mu)));
+                    const Vec scattering = rayleigh * dr + Vec{.9f * aerosol * da};
+                    const Vec depth_step =
+                        (rayleigh * dr + Vec{aerosol * da} + ozone_absorption * ozone_density(h)) * dt;
+                    const Vec to_eye = transmit(view_depth + depth_step * .5f);
+                    if (include_sun && (mu >= 0 || tangent_h >= 0))
+                    {
+                        const Vec to_sun = transmit(rayleigh * sunlight_column(mu, tangent_h, dr, rayleigh_height) +
+                                                    Vec{aerosol * sunlight_column(mu, tangent_h, da, aerosol_height)} +
+                                                    ozone_absorption * ozone_column(h, mu * r));
+                        sum += to_eye * to_sun *
+                               (rayleigh * (dr * rayleigh_phase) + Vec{aerosol * .9f * da * mie_phase}) * dt;
+                    }
+                    sum += to_eye * scattering * diffuse(h, mu) * dt;
+                    view_depth += depth_step;
+                }
+                return sum;
+            }
+        };
+
+        // First-scatter mean radiance depends only on altitude and local solar elevation,
+        // so all view rays (and future solar angles) can share the same small lookup table.
+        struct TwilightDiffuse
+        {
+            static constexpr int heights = 11, angles = 25;
+            static constexpr float lowest = -.40f, highest = .32f;
+            using Field = std::array<Vec, heights * angles>;
+            Field light{};
+
+            explicit TwilightDiffuse(const Atmosphere &air)
+            {
+                light = angular_average<true>(air, [](float, float) { return Vec{0}; });
+                const Field secondary = angular_average<false>(air, *this);
+                for (std::size_t i = 0; i < light.size(); ++i) light[i] += secondary[i];
+            }
+
+            template <bool include_sun, class Diffuse>
+            static Field angular_average(const Atmosphere &air, const Diffuse &source)
+            {
+                Field result{};
+                constexpr float edges[]{-1.f, -.35f, -.09f, 0.f, .09f, .35f, 1.f};
+                for (int j = 0; j < angles; ++j)
+                {
+                    const float mu = lowest + (highest - lowest) * j / (angles - 1);
+                    for (int i = 0; i < heights; ++i)
+                    {
+                        const float h = Atmosphere::top * float(i * i) / ((heights - 1) * (heights - 1));
+                        for (unsigned k = 1; k < std::size(edges); ++k)
+                        {
+                            const float v = .5f * (edges[k - 1] + edges[k]);
+                            constexpr unsigned azimuths = 5;
+                            const float weight = (edges[k] - edges[k - 1]) / (2 * azimuths);
+                            for (unsigned a = 0; a < azimuths; ++a)
+                            {
+                                const float cosine = v * mu + std::sqrt((1 - v * v) * (1 - mu * mu)) *
+                                                                  std::cos(pi * (a + .5f) / azimuths);
+                                result[j * heights + i] +=
+                                    air.integrate<16, include_sun>(h, v, mu, cosine, source) * weight;
+                            }
+                        }
+                    }
+                }
+                return result;
+            }
+
+            Vec operator()(float h, float mu) const
+            {
+                const float x = std::sqrt(std::clamp(h / Atmosphere::top, 0.f, 1.f)) * (heights - 1);
+                const float y = std::clamp((mu - lowest) / (highest - lowest), 0.f, 1.f) * (angles - 1);
+                const int i = std::min(int(x), heights - 2), j = std::min(int(y), angles - 2);
+                const auto at = [&](int row) {
+                    return light[row * heights + i] * (1 - (x - i)) + light[row * heights + i + 1] * (x - i);
+                };
+                return at(j) * (1 - (y - j)) + at(j + 1) * (y - j);
+            }
+        };
+
         struct LowSunSky
         {
-            static constexpr float earth = 6371.f;
-            static constexpr unsigned count = 16;
-            static constexpr float rayleigh_height = 8.f, aerosol_height = 1.2f;
-            const Vec rayleigh{.0058f, .0135f, .0331f};
-            const float elevation, aerosol;
+            Atmosphere air;
             const Vec sun;
+            const TwilightDiffuse &diffuse;
 
-            LowSunSky(float e, float turbidity)
-                : elevation(e), aerosol((.04608f * turbidity - .04586f) / aerosol_height),
-                  sun{0, std::sin(e), std::cos(e)} {}
-
-            // Approximate the outward slant column of an exponential atmosphere. Recovers the
-            // plane-parallel secant at high elevation and the Gaussian tangent column at the limb.
-            static float outward_column(float mu, float density, float height)
+            static const TwilightDiffuse &cached_diffuse(float turbidity, const Atmosphere &air)
             {
-                const float tangent = std::sqrt(2 * height / (pi * earth));
-                return density * height / (mu + tangent * std::exp(-mu / tangent));
-            }
-
-            static float sunlight_column(float mu, float height_km, float density, float scale_height)
-            {
-                const float outward = outward_column(std::abs(mu), density, scale_height);
-                if (mu >= 0) return outward;
-                const float tangent_altitude = height_km - (earth + height_km) *
-                    mu * mu / (1 + std::sqrt(std::max(0.f, 1 - mu * mu)));
-                if (tangent_altitude < 0) return 1.e6f;
-                return 2 * outward_column(0, std::exp(-tangent_altitude / scale_height), scale_height) - outward;
-            }
-
-            Vec operator()(Vec d) const
-            {
-                const float cos_angle = std::clamp(amal::dot(d, sun), -1.f, 1.f);
-                const float rayleigh_phase = (3 / (16 * pi)) * (1 + cos_angle * cos_angle);
-                constexpr float g = .76f;
-                const float mie_phase = (1 - g * g) / (4 * pi * std::pow(1 + g * g - 2 * g * cos_angle, 1.5f));
-                const float projection = earth * d.y;
-                const float top = 80.f * (2 * earth + 80.f);
-                const float distance = top / (std::sqrt(projection * projection + top) + projection);
-                Vec sum{0};
-                float view_rayleigh = 0, view_aerosol = 0;
-                for (unsigned i = 0; i < count; ++i)
+                struct Cache
                 {
-                    const float dt = distance * (2 * i + 1) / (count * count);
-                    const float t = distance * (i * i + i + .5f) / (count * count);
-                    const float delta = t * (t + 2 * projection);
-                    const float r = std::sqrt(earth * earth + delta);
-                    const float h = delta / (earth + r);
-                    const float dr = std::exp(-h / rayleigh_height), da = std::exp(-h / aerosol_height);
-                    const float mu = (earth * sun.y + t * cos_angle) / r;
-                    const float cr = view_rayleigh + .5f * dt * dr + sunlight_column(mu, h, dr, rayleigh_height);
-                    const float ca = view_aerosol + .5f * dt * da + sunlight_column(mu, h, da, aerosol_height);
-                    const Vec optical_depth = rayleigh * cr + Vec{aerosol * ca};
-                    const Vec transmission{std::exp(-optical_depth.x), std::exp(-optical_depth.y), std::exp(-optical_depth.z)};
-                    sum += transmission * (rayleigh * (dr * rayleigh_phase) + Vec{aerosol * .9f * da * mie_phase}) * dt;
-                    view_rayleigh += dt * dr;
-                    view_aerosol += dt * da;
-                }
-                // Indirect blue skylight persists in the planet's shadow. This empirical fill
-                // decays roughly a decade per three degrees, reaching an airglow floor at night.
-                const float twilight = 100 * std::exp(std::min(0.f, elevation) * (180.f / pi) * .74f);
-                return sum * 127500.f + Vec{.45f,.7f,1.f} * (twilight + .0003f);
+                    float turbidity;
+                    TwilightDiffuse diffuse;
+                };
+                static thread_local Cache cache{turbidity, TwilightDiffuse(air)};
+                if (cache.turbidity != turbidity) cache = {turbidity, TwilightDiffuse(air)};
+                return cache.diffuse;
+            }
+
+            LowSunSky(float elevation, float turbidity)
+                : air(turbidity),
+                  sun{0, std::sin(elevation), std::cos(elevation)},
+                  diffuse(cached_diffuse(turbidity, air))
+            {
+            }
+
+            Vec operator()(Vec dir) const
+            {
+                const float cosine = std::clamp(amal::dot(dir, sun), -1.f, 1.f);
+                const Vec field = air.integrate<32>(0, dir.y, sun.y, cosine, diffuse);
+                return field * 127500.f + Vec{.000135f, .00021f, .0003f}; // clear-sky night airglow
             }
         };
 
@@ -305,7 +421,7 @@ namespace agrb
 
     Vec daylight_temperature_color(float kelvin)
     {
-        // Blackbody spectrum integrated against the CIE 1931 2-degree observer, 400–700 nm at 20 nm steps.
+        // Blackbody spectrum integrated against the CIE 1931 2-degree observer, 400ï¿½700 nm at 20 nm steps.
         static constexpr Vec observer[] = {
             {.01431f,.000396f,.06785f},{.13438f,.004f,.6456f},{.34828f,.023f,1.74706f},
             {.2908f,.06f,1.6692f},{.09564f,.13902f,.81295f},{.0049f,.323f,.272f},
@@ -331,9 +447,10 @@ namespace agrb
         elevation = std::clamp(elevation, -pi / 2, pi / 2);
         turbidity = std::clamp(turbidity, 2.f, 10.f);
         const Sky sky(std::max(0.f, elevation), turbidity);
-        const LowSunSky near_horizon(elevation, turbidity);
         float day = std::clamp((elevation * (180 / pi) - 4.f) / 8.f, 0.f, 1.f);
         day = day * day * (3 - 2 * day);
+        std::optional<LowSunSky> near_horizon;
+        if (day < 1) near_horizon.emplace(elevation, turbidity);
         const auto sun = evaluate_daylight_sun(elevation, 0, turbidity);
         std::vector<Vec> base(6 * side * side);
         Vec ground{0};
@@ -347,8 +464,14 @@ namespace agrb
                     const float major = std::max({std::abs(d.x), std::abs(d.y), std::abs(d.z)});
                     const float w = d.y * major * major * major; // Relative solid angle times projected cosine.
                     auto &value = base[(f * side + y) * side + x];
-                    if (day < 1) value = near_horizon(d) * (1 - day);
-                    if (day > 0) value += sky(d) * day;
+                    // The disk-free atmosphere is mirror-symmetric about the solar meridian.
+                    if (f == 1 || (f >= 2 && x >= side / 2))
+                        value = base[((f == 1 ? 0 : f) * side + y) * side + (side - 1 - x)];
+                    else
+                    {
+                        if (near_horizon) value = (*near_horizon)(d) * (1 - day);
+                        if (day > 0) value += sky(d) * day;
+                    }
                     ground += value * w;
                     weight += w;
                 }
