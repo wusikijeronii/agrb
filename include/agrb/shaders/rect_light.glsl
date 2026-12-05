@@ -32,7 +32,7 @@ float agrb_ltc_integral(mat3 transform, vec3 corners[4])
 
 // offset = center minus shading point; cross(u,w) points out of the emitting side.
 vec3 agrb_rect_ggx(vec3 n, vec3 v, vec3 offset, vec3 u, vec3 w, vec3 base, float metal, float roughness,
-                   sampler2D matrix_lut, sampler2D amplitude_lut)
+                   sampler2D matrix_lut, sampler2D amplitude_lut, float dielectric_f0)
 {
     if (dot(cross(u, w), offset) >= 0.0) return vec3(0.0);
     float nv = dot(n, v);
@@ -48,10 +48,15 @@ vec3 agrb_rect_ggx(vec3 n, vec3 v, vec3 offset, vec3 u, vec3 w, vec3 base, float
     vec4 m = texture(matrix_lut, uv);
     vec2 amplitude = texture(amplitude_lut, uv).rg;
     mat3 inverse_ltc = mat3(vec3(m.x, 0, m.y), vec3(0, 1, 0), vec3(m.z, 0, m.w));
-    vec3 f0 = mix(vec3(0.04), base, metal);
+    vec3 f0 = mix(vec3(dielectric_f0), base, metal);
     float diffuse = agrb_ltc_integral(to_local, corners);
     float specular = agrb_ltc_integral(inverse_ltc * to_local, corners);
     return base * (1.0 - metal) * (1.0 - f0) * diffuse +
            (f0 * amplitude.x + (1.0 - f0) * amplitude.y) * specular;
+}
+vec3 agrb_rect_ggx(vec3 n, vec3 v, vec3 offset, vec3 u, vec3 w, vec3 base, float metal, float roughness,
+                   sampler2D matrix_lut, sampler2D amplitude_lut)
+{
+    return agrb_rect_ggx(n,v,offset,u,w,base,metal,roughness,matrix_lut,amplitude_lut,0.04);
 }
 #endif
