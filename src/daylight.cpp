@@ -13,7 +13,7 @@ namespace agrb
     {
         using Vec = amal::vec3;
         constexpr float pi = std::numbers::pi_v<float>;
-        constexpr unsigned side = daylight_maps::specular_size;
+        constexpr unsigned side = 32; // Quadrature grid for IBL integration.
 
         // Preetham, Shirley & Smits, SIGGRAPH 1999, Appendix A (doi:10.1145/311535.311545).
         struct Perez
@@ -253,14 +253,14 @@ namespace agrb
             }
         };
 
-        Vec direction(unsigned face, unsigned x, unsigned y, unsigned size)
+        Vec direction(unsigned face, float x, float y, unsigned size)
         {
             const float s = (2 * x + 1.f) / size - 1, t = (2 * y + 1.f) / size - 1;
             const Vec d[] = {{1, -t, -s}, {-1, -t, s}, {s, 1, t}, {s, -1, -t}, {s, -t, 1}, {-s, -t, -1}};
             return amal::normalize(d[face]);
         }
 
-        std::uint16_t texel(Vec d)
+        std::uint32_t texel(Vec d, unsigned size = side)
         {
             const float x = std::abs(d.x), y = std::abs(d.y), z = std::abs(d.z);
             unsigned face;
@@ -283,24 +283,83 @@ namespace agrb
                 s = (d.z > 0 ? d.x : -d.x) / z;
                 t = -d.y / z;
             }
-            auto index = [](float u) { return std::clamp(int((u + 1) * side * .5f), 0, int(side) - 1); };
-            return static_cast<std::uint16_t>((face * side + index(t)) * side + index(s));
+            auto index = [size](float u) { return std::clamp(int((u + 1) * size * .5f), 0, int(size) - 1); };
+            return (face * size + index(t)) * size + index(s);
+        }
+
+        // A 32-wide environment samples the first sky texel at +1.79 degrees and mixes
+        // it with ground at the apparent horizon. Resolve the steep optical-depth change
+        // without marching 128x128 sky rays on every face.
+        template <class Evaluate>
+        std::vector<Vec> visible_sky(const std::vector<Vec> &base, Vec ground, const Evaluate &evaluate)
+        {
+            constexpr int size = daylight_maps::specular_size, n = side, margin = 8;
+            std::vector<Vec> fine(6 * size * size);
+            for (int face = 0; face < 6; ++face)
+            {
+                const bool lateral = face != 2 && face != 3;
+                std::array<Vec, (side + 2) * (side + 2)> padded;
+                for (int y = -1; y <= n; ++y)
+                    for (int x = -1; x <= n; ++x)
+                        padded[(y + 1) * (n + 2) + x + 1] =
+                            base[x >= 0 && x < n && y >= 0 && y < n ? (face * n + y) * n + x
+                                                                    : texel(direction(face, float(x), float(y), n))];
+                for (int y = 0; y < size; ++y)
+                {
+                    Vec *row = fine.data() + (face * size + y) * size;
+                    if (face == 3 || (lateral && y >= size / 2))
+                    {
+                        std::fill(row, row + size, ground);
+                        continue;
+                    }
+                    if (face == 1)
+                    {
+                        const Vec *opposite = &fine[y * size];
+                        std::reverse_copy(opposite, opposite + size, row);
+                        continue;
+                    }
+                    const float v = (y + .5f) * n / size - .5f;
+                    const int j = int(std::floor(v));
+                    const float fy = v - j;
+                    const bool refine = lateral && y >= size / 2 - margin;
+                    std::array<Vec, side + 2> limb;
+                    if (refine)
+                        for (int k = -1; k <= n; ++k)
+                            limb[k + 1] = face >= 4 && k >= n / 2
+                                              ? limb[n - k]
+                                              : evaluate(direction(face, (k + .5f) * size / n - .5f, float(y), size));
+                    for (int x = 0; x < size; ++x)
+                    {
+                        const float u = (x + .5f) * n / size - .5f;
+                        const int i = int(std::floor(u));
+                        const float fx = u - i;
+                        if (refine) row[x] = limb[i + 1] * (1 - fx) + limb[i + 2] * fx;
+                        else
+                        {
+                            const Vec *p = &padded[(j + 1) * (n + 2) + i + 1];
+                            row[x] =
+                                (p[0] * (1 - fx) + p[1] * fx) * (1 - fy) + (p[n + 2] * (1 - fx) + p[n + 3] * fx) * fy;
+                        }
+                    }
+                }
+            }
+            return fine;
         }
 
         struct Tap
         {
-            std::uint16_t index;
+            std::uint32_t index;
             float weight;
         };
         struct Filter
         {
             unsigned samples;
             std::vector<Tap> taps;
-            Filter(unsigned size, float roughness, bool diffuse)
+            Filter(unsigned size, float roughness, bool diffuse, unsigned source_size=side, unsigned specular_samples=64)
             {
                 std::vector<Vec> directions;
                 std::vector<float> weights;
-                const unsigned count = diffuse ? 128 : 64;
+                const unsigned count = diffuse ? 128 : specular_samples;
                 const float a2 = std::pow(roughness, 4.f);
                 float total = 0;
                 for (unsigned i = 0; i < count; ++i)
@@ -330,7 +389,7 @@ namespace agrb
                             for (unsigned j = 0; j < samples; ++j)
                             {
                                 const Vec p = directions[j];
-                                taps.push_back({texel(tangent * p.x + b * p.y + n * p.z), weights[j] / total});
+                                taps.push_back({texel(tangent * p.x + b * p.y + n * p.z, source_size), weights[j] / total});
                             }
                         }
             }
@@ -491,12 +550,22 @@ namespace agrb
                 {
                     auto &value = base[(f * side + y) * side + x];
                     if (direction(f, x, y, side).y < 0) value = ground;
-                    append(maps.specular, value);
                 }
+        constexpr unsigned visible = daylight_maps::specular_size;
+        const auto fine = visible_sky(base, ground, [&](Vec d) {
+            Vec value{0};
+            if (near_horizon) value = (*near_horizon)(d) * (1 - day);
+            if (day > 0) value += sky(d) * day;
+            return value;
+        });
+        maps.specular.reserve(4 * 6 * visible * visible * 4 / 3);
+        for (auto v : fine) append(maps.specular, v);
+        static const Filter narrow_lobe(visible / 2, 1.f / (daylight_maps::levels - 1), false, visible, 24);
+        filter(maps.specular, narrow_lobe, fine);
         static const auto kernels = [] {
             std::vector<Filter> result;
-            for (unsigned i = 1; i < daylight_maps::levels; ++i)
-                result.emplace_back(side >> i, float(i) / (daylight_maps::levels - 1), false);
+            for (unsigned i = 2; i < daylight_maps::levels; ++i)
+                result.emplace_back(daylight_maps::specular_size >> i, float(i) / (daylight_maps::levels - 1), false);
             return result;
         }();
         static const Filter irradiance(daylight_maps::diffuse_size, 1, true);

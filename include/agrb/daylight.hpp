@@ -30,7 +30,7 @@ namespace agrb
     // Azimuth zero points towards +Z. The emitter disk is kept out of both maps.
     struct daylight_maps
     {
-        static constexpr unsigned specular_size = 32, levels = 6, diffuse_size = 12;
+        static constexpr unsigned specular_size = 128, levels = 8, diffuse_size = 12;
         std::vector<std::uint16_t> specular, diffuse;
     };
     AGRB_EXPORT daylight_maps bake_daylight(float elevation, float turbidity);
