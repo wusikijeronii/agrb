@@ -185,7 +185,7 @@ namespace agrb
 
     bool create_fb_handles(framebuffer *fb, device &dev)
     {
-        assert(fb->attachments);
+        ACUL_ASSERT(fb->attachments);
         auto &fb_attachments = *fb->attachments;
         for (u32 i = 0; i < fb_attachments.image_count; ++i)
         {

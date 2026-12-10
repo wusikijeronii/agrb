@@ -40,7 +40,7 @@ namespace agrb
                                  u32 count = 1,
                                  vk::DescriptorBindingFlags binding_flags = {})
             {
-                assert(_bindings.count(binding) == 0 && "Binding already in use");
+                ACUL_ASSERT(_bindings.count(binding) == 0 && "Binding already in use");
                 descriptor_binding value{};
                 value.layout = vk::DescriptorSetLayoutBinding(binding, descriptor_type, count, stage_flags);
                 value.flags = binding_flags;

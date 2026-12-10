@@ -18,7 +18,7 @@ namespace agrb
 
     void dynamic_buffer::init(device &device, const managed_buffer &configuration)
     {
-        assert(!_device && !_data.vk_buffer);
+        ACUL_ASSERT(!_device && !_data.vk_buffer);
         _device = &device;
         _data = configuration;
         _size = 0;
@@ -52,7 +52,7 @@ namespace agrb
 
     bool dynamic_buffer::allocate()
     {
-        assert(_device && _data.buffer_size > 0);
+        ACUL_ASSERT(_device && _data.buffer_size > 0);
         const auto alloc_info =
             make_alloc_info(_data.vma_usage, _data.required_flags, _data.prefered_flags, _data.priority);
         return allocate_buffer(_data, alloc_info, _data.buffer_usage, *_device);
@@ -60,7 +60,7 @@ namespace agrb
 
     bool dynamic_buffer::reallocate(size_type new_capacity)
     {
-        assert(_device && new_capacity > capacity());
+        ACUL_ASSERT(_device && new_capacity > capacity());
         managed_buffer new_buffer = _data;
         new_buffer.mapped = nullptr;
         new_buffer.vk_buffer = VK_NULL_HANDLE;
@@ -76,7 +76,7 @@ namespace agrb
         {
             const bool can_copy = static_cast<bool>(_data.buffer_usage & vk::BufferUsageFlagBits::eTransferSrc) &&
                                   static_cast<bool>(new_buffer.buffer_usage & vk::BufferUsageFlagBits::eTransferDst);
-            assert(can_copy && "agrb::dynamic_buffer growth requires transfer source/destination usage");
+            ACUL_ASSERT(can_copy && "agrb::dynamic_buffer growth requires transfer source/destination usage");
             if (!can_copy)
             {
                 destroy_buffer(new_buffer, *_device);

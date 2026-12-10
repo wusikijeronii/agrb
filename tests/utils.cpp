@@ -19,7 +19,7 @@ void test_utils()
     {
         b->instance_count = 1;
         construct_buffer(*b, image_size);
-        assert(allocate_buffer(*b, create_info,
+        ACUL_ASSERT(allocate_buffer(*b, create_info,
                                vk::BufferUsageFlagBits::eTransferSrc | vk::BufferUsageFlagBits::eTransferDst, env.d));
     }
 
@@ -28,7 +28,7 @@ void test_utils()
 
     // get_alignment
     size_t aligned = get_alignment(20, 16);
-    assert(aligned % 16 == 0 && aligned >= 20);
+    ACUL_ASSERT(aligned % 16 == 0 && aligned >= 20);
 
     // Image creation
     vk::Image image;
@@ -46,17 +46,17 @@ void test_utils()
     image_info.sharingMode = vk::SharingMode::eExclusive;
     image_info.samples = vk::SampleCountFlagBits::e1;
 
-    assert(create_image(image_info, image, alloc, env.d.allocator, create_info));
+    ACUL_ASSERT(create_image(image_info, image, alloc, env.d.allocator, create_info));
 
     // Transition: Undefined -> TransferDstOptimal
-    assert(transition_image_layout(env.d, image, vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal,
+    ACUL_ASSERT(transition_image_layout(env.d, image, vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal,
                                    1) == vk::Result::eSuccess);
 
     // Copy buffer -> image
-    assert(copy_buffer_to_image(env.d, src.vk_buffer, image, 1, {width, height, 1}) == vk::Result::eSuccess);
+    ACUL_ASSERT(copy_buffer_to_image(env.d, src.vk_buffer, image, 1, {width, height, 1}) == vk::Result::eSuccess);
 
     // Transition: TransferDstOptimal -> TransferSrcOptimal
-    assert(transition_image_layout(env.d, image, vk::ImageLayout::eTransferDstOptimal,
+    ACUL_ASSERT(transition_image_layout(env.d, image, vk::ImageLayout::eTransferDstOptimal,
                                    vk::ImageLayout::eTransferSrcOptimal, 1) == vk::Result::eSuccess);
 
     // Copy image -> buffer

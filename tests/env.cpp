@@ -10,7 +10,7 @@ void init_environment(Enviroment &env)
         .set_fence_pool_size(8)
         .set_runtime_data(&env.rd);
     init_device("app_test", 1, env.d, &ctx);
-    assert(env.d.vk_device);
-    assert(env.d.physical_device);
-    assert(env.rd.get_device_properties().vendorID != 0);
+    ACUL_ASSERT(env.d.vk_device);
+    ACUL_ASSERT(env.d.physical_device);
+    ACUL_ASSERT(env.rd.get_device_properties().vendorID != 0);
 }

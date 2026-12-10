@@ -49,9 +49,9 @@ namespace agrb
 
     descriptor_writer &descriptor_writer::write_buffer(u32 binding, vk::DescriptorBufferInfo *buffer_info)
     {
-        assert(_set_layout._bindings.count(binding) == 1 && "Layout does not contain specified binding");
+        ACUL_ASSERT(_set_layout._bindings.count(binding) == 1 && "Layout does not contain specified binding");
         const auto &binding_description = _set_layout._bindings[binding].layout;
-        assert(binding_description.descriptorCount == 1 &&
+        ACUL_ASSERT(binding_description.descriptorCount == 1 &&
                "Binding single descriptor info, but binding expects multiple");
 
         vk::WriteDescriptorSet write;
@@ -66,9 +66,9 @@ namespace agrb
 
     descriptor_writer &descriptor_writer::write_image(u32 binding, vk::DescriptorImageInfo *image_info)
     {
-        assert(_set_layout._bindings.count(binding) == 1 && "Layout does not contain specified binding");
+        ACUL_ASSERT(_set_layout._bindings.count(binding) == 1 && "Layout does not contain specified binding");
         const auto &binding_description = _set_layout._bindings[binding].layout;
-        assert(binding_description.descriptorCount == 1 &&
+        ACUL_ASSERT(binding_description.descriptorCount == 1 &&
                "Binding single descriptor info, but binding expects multiple");
 
         vk::WriteDescriptorSet write;

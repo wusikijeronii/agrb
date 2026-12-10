@@ -52,7 +52,7 @@ namespace agrb
     inline bool allocate_buffer(buffer &buffer, VmaAllocationCreateInfo alloc_info, vk::BufferUsageFlags usage_flags,
                                 device &device)
     {
-        assert(buffer.buffer_size > 0);
+        ACUL_ASSERT(buffer.buffer_size > 0);
         return create_buffer(buffer.buffer_size, usage_flags, buffer.vk_buffer, alloc_info, buffer.allocation, device);
     }
 
@@ -68,7 +68,7 @@ namespace agrb
     inline void write_to_buffer(buffer &buffer, void *data, vk::DeviceSize size = VK_WHOLE_SIZE,
                                 vk::DeviceSize offset = 0)
     {
-        assert(buffer.mapped);
+        ACUL_ASSERT(buffer.mapped);
         if (size == VK_WHOLE_SIZE)
             memcpy(buffer.mapped, data, buffer.buffer_size);
         else
@@ -89,7 +89,7 @@ namespace agrb
     inline void move_to_buffer(buffer &buffer, void *data, vk::DeviceSize size = VK_WHOLE_SIZE,
                                vk::DeviceSize offset = 0)
     {
-        assert(buffer.mapped && data);
+        ACUL_ASSERT(buffer.mapped && data);
         if (size == VK_WHOLE_SIZE)
             memmove(buffer.mapped, data, buffer.buffer_size);
         else

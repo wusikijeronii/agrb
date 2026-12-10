@@ -8,8 +8,8 @@ using namespace agrb;
 void test_vector_basic(device &d)
 {
     vector<int> v;
-    assert(v.empty());
-    assert(v.size() == 0);
+    ACUL_ASSERT(v.empty());
+    ACUL_ASSERT(v.size() == 0);
 
     managed_buffer b0;
     b0.buffer_usage = vk::BufferUsageFlagBits::eStorageBuffer;
@@ -21,15 +21,15 @@ void test_vector_basic(device &d)
     v.push_back(2);
     v.push_back(3);
 
-    assert(!v.empty());
-    assert(v.size() == 3);
-    assert(v[0] == 1);
-    assert(v[1] == 2);
-    assert(v[2] == 3);
+    ACUL_ASSERT(!v.empty());
+    ACUL_ASSERT(v.size() == 3);
+    ACUL_ASSERT(v[0] == 1);
+    ACUL_ASSERT(v[1] == 2);
+    ACUL_ASSERT(v[2] == 3);
 
     v.clear();
-    assert(v.empty());
-    assert(v.size() == 0);
+    ACUL_ASSERT(v.empty());
+    ACUL_ASSERT(v.size() == 0);
 
     managed_buffer b1;
     b1.buffer_usage = vk::BufferUsageFlagBits::eStorageBuffer;
@@ -37,8 +37,8 @@ void test_vector_basic(device &d)
     b1.required_flags = vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent;
     b1.instance_count = 10;
     vector<u32> v2(d, b1, 7);
-    assert(v2.size() == 10);
-    assert(v2[0] == 7);
+    ACUL_ASSERT(v2.size() == 10);
+    ACUL_ASSERT(v2[0] == 7);
 }
 
 void test_vector_resize_reserve(device &d)
@@ -51,17 +51,17 @@ void test_vector_resize_reserve(device &d)
     v.init(d, b0);
 
     v.reserve(10);
-    assert(v.capacity() >= 10);
-    assert(v.size() == 0);
+    ACUL_ASSERT(v.capacity() >= 10);
+    ACUL_ASSERT(v.size() == 0);
 
     v.resize(5);
-    assert(v.size() == 5);
+    ACUL_ASSERT(v.size() == 5);
 
     v[2] = 42;
-    assert(v[2] == 42);
+    ACUL_ASSERT(v[2] == 42);
 
     v.resize(2);
-    assert(v.size() == 2);
+    ACUL_ASSERT(v.size() == 2);
 }
 
 void test_vector_move(device &d)
@@ -76,10 +76,10 @@ void test_vector_move(device &d)
 
     // Move
     vector<int> v4 = acul::move(v1);
-    assert(v4.size() == 2);
-    assert(v4[0] == 100);
-    assert(v4[1] == 200);
-    assert(v1.empty() || v1.size() == 0);
+    ACUL_ASSERT(v4.size() == 2);
+    ACUL_ASSERT(v4[0] == 100);
+    ACUL_ASSERT(v4[1] == 200);
+    ACUL_ASSERT(v1.empty() || v1.size() == 0);
 }
 
 void test_vector_front_back(device &d)
@@ -93,14 +93,14 @@ void test_vector_front_back(device &d)
     v.push_back(10);
     v.push_back(15);
 
-    assert(v.front() == 5);
-    assert(v.back() == 15);
+    ACUL_ASSERT(v.front() == 5);
+    ACUL_ASSERT(v.back() == 15);
 
     v.front() = 1;
     v.back() = 99;
 
-    assert(v.front() == 1);
-    assert(v.back() == 99);
+    ACUL_ASSERT(v.front() == 1);
+    ACUL_ASSERT(v.back() == 99);
 }
 
 void test_vector_insert_erase(device &d)
@@ -112,15 +112,15 @@ void test_vector_insert_erase(device &d)
     vector<int> v{{1, 2, 4}, d, b};
 
     v.insert(v.begin() + 2, 3);
-    assert(v.size() == 4);
-    assert(v[2] == 3);
-    assert(v[3] == 4);
+    ACUL_ASSERT(v.size() == 4);
+    ACUL_ASSERT(v[2] == 3);
+    ACUL_ASSERT(v[3] == 4);
 
     v.erase(v.begin() + 1);
-    assert(v.size() == 3);
-    assert(v[0] == 1);
-    assert(v[1] == 3);
-    assert(v[2] == 4);
+    ACUL_ASSERT(v.size() == 3);
+    ACUL_ASSERT(v[0] == 1);
+    ACUL_ASSERT(v[1] == 3);
+    ACUL_ASSERT(v[2] == 4);
 }
 
 void test_vector_assign(device &d)
@@ -131,8 +131,8 @@ void test_vector_assign(device &d)
     b.required_flags = vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent;
     vector<int> v{d, b};
     v.assign(5, 42);
-    assert(v.size() == 5);
-    for (auto &e : v) assert(e == 42);
+    ACUL_ASSERT(v.size() == 5);
+    for (auto &e : v) ACUL_ASSERT(e == 42);
 }
 
 void test_vector_iterators(device &d)
@@ -143,15 +143,15 @@ void test_vector_iterators(device &d)
     b.required_flags = vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent;
     b.instance_count = 5;
     vector<int> v(d, b);
-    assert(v.data().mapped);
+    ACUL_ASSERT(v.data().mapped);
     acul::iota(v.begin(), v.end(), 10);
 
-    assert(acul::find(v.begin(), v.end(), 12) != v.end());
-    assert(acul::find(v.begin(), v.end(), 999) == v.end());
+    ACUL_ASSERT(acul::find(v.begin(), v.end(), 12) != v.end());
+    ACUL_ASSERT(acul::find(v.begin(), v.end(), 999) == v.end());
 
     auto it = acul::find_if(v.begin(), v.end(), [](int x) { return x > 12; });
-    assert(it != v.end());
-    assert(*it == 13);
+    ACUL_ASSERT(it != v.end());
+    ACUL_ASSERT(*it == 13);
 }
 
 void test_vector()

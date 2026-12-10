@@ -71,9 +71,9 @@ void test_descriptors_main()
         auto create_info = make_alloc_info(VMA_MEMORY_USAGE_CPU_ONLY, vk::MemoryPropertyFlagBits::eHostVisible,
                                            vk::MemoryPropertyFlagBits::eHostCoherent, 0.5f);
         construct_buffer(b, sizeof(int));
-        assert(allocate_buffer(b, create_info, vk::BufferUsageFlagBits::eUniformBuffer, env.d));
+        ACUL_ASSERT(allocate_buffer(b, create_info, vk::BufferUsageFlagBits::eUniformBuffer, env.d));
 
-        assert(map_buffer(b, env.d));
+        ACUL_ASSERT(map_buffer(b, env.d));
         int value = 123;
         write_to_buffer(b, &value);
         flush_buffer(b, env.d);
@@ -83,8 +83,8 @@ void test_descriptors_main()
                           .add_binding(0, vk::DescriptorType::eUniformBuffer, vk::ShaderStageFlagBits::eVertex)
                           .add_binding(1, vk::DescriptorType::eCombinedImageSampler, vk::ShaderStageFlagBits::eFragment)
                           .build(env.d);
-        assert(layout);
-        assert(layout->layout());
+        ACUL_ASSERT(layout);
+        ACUL_ASSERT(layout->layout());
 
         // === descriptor pool ===
         auto pool = descriptor_pool::builder()
@@ -94,8 +94,8 @@ void test_descriptors_main()
                         .set_pool_flags(vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet |
                                         vk::DescriptorPoolCreateFlagBits::eUpdateAfterBind)
                         .build(env.d);
-        assert(pool);
-        assert(pool->vk_pool());
+        ACUL_ASSERT(pool);
+        ACUL_ASSERT(pool->vk_pool());
 
         // === Descriptor write ===
         vk::DescriptorBufferInfo buffer_info;
@@ -106,8 +106,8 @@ void test_descriptors_main()
         vk::DescriptorSet descriptor_set;
         descriptor_writer writer(*layout, *pool);
         writer.write_buffer(0, &buffer_info);
-        assert(writer.build(descriptor_set));
-        assert(descriptor_set);
+        ACUL_ASSERT(writer.build(descriptor_set));
+        ACUL_ASSERT(descriptor_set);
 
         // Image
         vk::Image image;
@@ -128,8 +128,8 @@ void test_descriptors_main()
         vk::DescriptorSet image_set;
         descriptor_writer image_writer(*layout, *pool);
         image_writer.write_image(1, &image_info);
-        assert(image_writer.build(image_set));
-        assert(image_set);
+        ACUL_ASSERT(image_writer.build(image_set));
+        ACUL_ASSERT(image_set);
 
         // === Clean ===
         env.d.vk_device.destroySampler(sampler, nullptr, env.d.loader);

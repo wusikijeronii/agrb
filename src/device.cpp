@@ -76,7 +76,7 @@ namespace agrb
     void init_device(const acul::string &app_name, u32 version, device &device, device_create_ctx *create_ctx)
     {
         if (!create_ctx) throw acul::runtime_error("Failed to get create context");
-        assert(create_ctx->runtime_data);
+        ACUL_ASSERT(create_ctx->runtime_data);
         device.rd = create_ctx->runtime_data;
         device_initializer init{device, create_ctx};
         init.init(app_name, version);
@@ -327,7 +327,7 @@ namespace agrb
         using_extensitions.insert(using_extensitions.end(), create_ctx->device_extensions.begin(),
                                   create_ctx->device_extensions.end());
         using_extensitions.insert(using_extensitions.end(), extensions_optional.begin(), extensions_optional.end());
-        assert(queues.graphics.family_id.has_value() && queues.compute.family_id.has_value());
+        ACUL_ASSERT(queues.graphics.family_id.has_value() && queues.compute.family_id.has_value());
     }
 
     inline bool is_family_indices_complete(acul::optional<u32> *dst, bool check_present)
@@ -391,7 +391,7 @@ namespace agrb
     {
         acul::vector<vk::DeviceQueueCreateInfo> queue_create_infos;
         auto &queues = runtime_data.queues;
-        assert(queues.graphics.family_id.has_value() && queues.compute.family_id.has_value());
+        ACUL_ASSERT(queues.graphics.family_id.has_value() && queues.compute.family_id.has_value());
         acul::set<u32> unique_queue_families = {queues.graphics.family_id.value(), queues.compute.family_id.value()};
         if (create_ctx->present_ctx) unique_queue_families.insert(queues.present.family_id.value());
         f32 queue_priority = 1.0f;

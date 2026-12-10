@@ -1,5 +1,6 @@
 #include <acul/algorithm.hpp>
-#include <acul/math.hpp>
+#include <acul/math/common.hpp>
+#include <acul/math/exponential.hpp>
 #include <agrb/texture.hpp>
 #include <agrb/utils/buffer.hpp>
 #include <agrb/utils/image.hpp>
@@ -138,8 +139,7 @@ namespace agrb
             copy_buffer_to_image(exec, staging.vk_buffer, texture.image, 1, texture.image_extent);
         };
         upload_info.on_upload = [&](single_time_exec &exec, bool) {
-            if (texture.mip_levels > 1)
-                generate_texture_mipmaps(exec, texture);
+            if (texture.mip_levels > 1) generate_texture_mipmaps(exec, texture);
             else
                 transition_image_layout(exec, texture.image, vk::ImageLayout::eTransferDstOptimal,
                                         vk::ImageLayout::eShaderReadOnlyOptimal, texture.mip_levels);

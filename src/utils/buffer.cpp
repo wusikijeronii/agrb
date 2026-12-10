@@ -47,7 +47,7 @@ namespace agrb
     {
         if (upload_info.staging)
         {
-            assert(upload_info.on_staging_request);
+            ACUL_ASSERT(upload_info.on_staging_request);
             if (!upload_info.on_staging_request(upload_info.data, upload_info.size)) return false;
             return data_to_gpu_buffer_by_staging(upload_info, *upload_info.staging, device);
         }
@@ -115,7 +115,7 @@ namespace agrb
     {
         if (upload_info.staging)
         {
-            assert(upload_info.on_staging_request);
+            ACUL_ASSERT(upload_info.on_staging_request);
             if (!upload_info.on_staging_request(upload_info.data, upload_info.size)) return false;
             return data_to_gpu_buffer_by_staging(upload_info, *upload_info.staging, device);
         }

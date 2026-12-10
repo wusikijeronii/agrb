@@ -136,7 +136,7 @@ namespace agrb
 
         void pop_back()
         {
-            assert(_size > 0);
+            ACUL_ASSERT(_size > 0);
             --_size;
         }
 
@@ -159,13 +159,13 @@ namespace agrb
 
         reference operator[](size_type index)
         {
-            assert(index < _size);
+            ACUL_ASSERT(index < _size);
             return *(pointer)((char *)_data.mapped + index * _data.alignment_size);
         }
 
         const_reference operator[](size_type index) const
         {
-            assert(index < _size);
+            ACUL_ASSERT(index < _size);
             return *(const_pointer)((const char *)_data.mapped + index * _data.alignment_size);
         }
 
@@ -356,7 +356,7 @@ namespace agrb
 
         vector_result_flags defragment()
         {
-            assert(is_inited());
+            ACUL_ASSERT(is_inited());
             _data.instance_count = acul::get_growth_size_aligned(static_cast<u32>(_size));
             if (!reallocate(false)) return vector_result_flag_bits::none;
             return vector_result_flag_bits::success | vector_result_flag_bits::buffer_reallocated;
@@ -399,7 +399,7 @@ namespace agrb
 
         bool reallocate(bool adjust_capacity = true)
         {
-            assert(_device);
+            ACUL_ASSERT(_device);
             if (adjust_capacity)
                 _data.instance_count = acul::get_growth_size(_data.instance_count, _data.instance_count + 1);
             managed_buffer new_buffer = _data;
@@ -427,7 +427,7 @@ namespace agrb
                                               acul::unique_function<bool(void *, vk::DeviceSize)> &callback)
     {
         callback = [&vector](void *data, vk::DeviceSize request_size) {
-            assert(data && request_size % sizeof(T) == 0);
+            ACUL_ASSERT(data && request_size % sizeof(T) == 0);
             const auto request_count = static_cast<size_t>(request_size / sizeof(T));
 
             if (request_count > 0 && vector.capacity() > request_count * 8)

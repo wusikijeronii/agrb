@@ -20,9 +20,9 @@ static shader_block_cache load_shader_cache(const acul::string &library_path)
     umbf::ReadDescriptor asset;
     auto load_res = umbf::create_read_descriptor(library_path, asset);
 
-    assert(load_res.success());
-    assert(asset.file);
-    assert(asset.file->type_sign == umbf::sign_block::format::raw);
+    ACUL_ASSERT(load_res.success());
+    ACUL_ASSERT(asset.file);
+    ACUL_ASSERT(asset.file->type_sign == umbf::sign_block::format::raw);
 
     shader_block_cache cache;
     for (auto block = asset.begin(); block != asset.end(); ++block)
@@ -35,7 +35,7 @@ static shader_block_cache load_shader_cache(const acul::string &library_path)
         if (shader) cache.emplace(shader->id, shader);
     }
     umbf::registry::resolver = prev_resolver;
-    assert(!cache.empty());
+    ACUL_ASSERT(!cache.empty());
     return cache;
 }
 
@@ -50,20 +50,20 @@ void test_pipeline()
     shader_module frag_shader;
 
     const char *data_dir = getenv("TEST_DATA_DIR");
-    assert(data_dir);
+    ACUL_ASSERT(data_dir);
     acul::path p = data_dir;
     auto cache = load_shader_cache((p / "test_shaders.umlib").str());
     const u64 vs_id = 0x063E992A01000000ULL;
     const u64 fs_id = 0x063E992A02000000ULL;
     auto vs_it = cache.find(vs_id);
     auto fs_it = cache.find(fs_id);
-    assert(vs_it != cache.end());
-    assert(fs_it != cache.end());
+    ACUL_ASSERT(vs_it != cache.end());
+    ACUL_ASSERT(fs_it != cache.end());
     vert_shader.data = vs_it->second;
     frag_shader.data = fs_it->second;
 
-    assert(vert_shader.load(env.d));
-    assert(frag_shader.load(env.d));
+    ACUL_ASSERT(vert_shader.load(env.d));
+    ACUL_ASSERT(frag_shader.load(env.d));
 
     batch.artifacts.emplace_back();
     auto &artifact = batch.artifacts.back();
@@ -131,12 +131,12 @@ void test_pipeline()
         .setBasePipelineHandle(nullptr);
 
     artifact.commit = [&](vk::Pipeline pipeline) {
-        assert(pipeline);
+        ACUL_ASSERT(pipeline);
         env.d.vk_device.destroyPipeline(pipeline, nullptr, env.d.loader);
     };
     vk::ShaderModule shader_stages[2] = {vert_shader.module, frag_shader.module};
     prepare_base_graphics_pipeline(artifact, shader_stages, env.d);
-    assert(batch.allocate_pipelines(env.d, 1));
+    ACUL_ASSERT(batch.allocate_pipelines(env.d, 1));
 
     env.d.vk_device.destroyRenderPass(render_pass, nullptr, env.d.loader);
     env.d.vk_device.destroyPipelineLayout(pipeline_layout, nullptr, env.d.loader);

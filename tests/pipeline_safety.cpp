@@ -1,6 +1,5 @@
 #include <acul/limits.hpp>
 #include <agrb/pipeline.hpp>
-#include <cassert>
 
 namespace
 {
@@ -17,7 +16,7 @@ namespace
     }
     VKAPI_ATTR void VKAPI_CALL destroy_pipeline(VkDevice, VkPipeline pipeline, const VkAllocationCallbacks *)
     {
-        assert(pipeline);
+        ACUL_ASSERT(pipeline);
         ++destroyed;
     }
 }
@@ -33,32 +32,32 @@ void test_pipeline_safety()
         device.loader.vkCreateGraphicsPipelines = &create_graphics;
         device.loader.vkDestroyPipeline = &destroy_pipeline;
         agrb::graphics_pipeline_batch batch;
-        assert(batch.allocate_pipelines(device, 0));
-        assert(!batch.allocate_pipelines(device, 1));
+        ACUL_ASSERT(batch.allocate_pipelines(device, 0));
+        ACUL_ASSERT(!batch.allocate_pipelines(device, 1));
         batch.artifacts.emplace_back();
         batch.artifacts.emplace_back();
         // Exact failure from the user dump: five requested records, two list nodes.
-        assert(!batch.allocate_pipelines(device, 5));
-        assert(!batch.allocate_pipelines(device, acul::numeric_limits<size_t>::max()));
-        assert(!batch.allocate_pipelines(device, 2)); // Failed/unconfigured artifacts never reach Vulkan.
-        assert(calls == 0);
+        ACUL_ASSERT(!batch.allocate_pipelines(device, 5));
+        ACUL_ASSERT(!batch.allocate_pipelines(device, acul::numeric_limits<size_t>::max()));
+        ACUL_ASSERT(!batch.allocate_pipelines(device, 2)); // Failed/unconfigured artifacts never reach Vulkan.
+        ACUL_ASSERT(calls == 0);
         vk::PipelineShaderStageCreateInfo stage;
         stage.setStage(vk::ShaderStageFlagBits::eVertex)
             .setModule(reinterpret_cast<VkShaderModule>(uintptr_t(2))).setPName("main");
         for (auto &artifact : batch.artifacts)
         {
             artifact.create_info.setStageCount(1).setPStages(&stage);
-            artifact.commit = [](vk::Pipeline pipeline) { assert(pipeline); ++committed; };
+            artifact.commit = [](vk::Pipeline pipeline) { ACUL_ASSERT(pipeline); ++committed; };
         }
-        assert(batch.allocate_pipelines(device, 2));
-        assert(calls == 1 && committed == 2 && destroyed == 0);
+        ACUL_ASSERT(batch.allocate_pipelines(device, 2));
+        ACUL_ASSERT(calls == 1 && committed == 2 && destroyed == 0);
         fail = true;
-        assert(!batch.allocate_pipelines(device, 2));
-        assert(calls == 2 && committed == 2 && destroyed == 1);
+        ACUL_ASSERT(!batch.allocate_pipelines(device, 2));
+        ACUL_ASSERT(calls == 2 && committed == 2 && destroyed == 1);
         agrb::compute_pipeline_batch compute;
         compute.artifacts.emplace_back();
-        assert(!compute.allocate_pipelines(device, 2));
-        assert(!compute.allocate_pipelines(device, 1));
+        ACUL_ASSERT(!compute.allocate_pipelines(device, 2));
+        ACUL_ASSERT(!compute.allocate_pipelines(device, 1));
         device.loader.vkCreateGraphicsPipelines = old_create;
         device.loader.vkDestroyPipeline = old_destroy;
         device.vk_device = nullptr;
