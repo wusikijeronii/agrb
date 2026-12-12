@@ -1,9 +1,9 @@
-#include <acul/memory/shared_ptr.hpp>
-#include <acul/io/stdio.hpp>
-#include <acul/utility.hpp>
 #include <acul/io/fs/file.hpp>
 #include <acul/io/fs/path.hpp>
+#include <acul/io/stdio.hpp>
+#include <acul/memory/shared_ptr.hpp>
 #include <acul/string/utils.hpp>
+#include <acul/utility.hpp>
 #include <agrb/agrb.hpp>
 #include <agrb/pipeline.hpp>
 #include <args.hxx>
@@ -81,7 +81,7 @@ namespace
         if (!lr.success())
         {
             acul::fprintf(stderr, "Failed to list files in '%s' (error=0x%016llx)\n", input_dir.c_str(),
-                         static_cast<unsigned long long>(static_cast<u64>(lr)));
+                          static_cast<unsigned long long>(static_cast<u64>(lr)));
             return false;
         }
 
@@ -104,7 +104,7 @@ namespace
             if (!unique_ids.insert(id).second)
             {
                 acul::fprintf(stderr, "Duplicate shader id 0x%016llX from '%s'\n", static_cast<unsigned long long>(id),
-                             file_name.c_str());
+                              file_name.c_str());
                 return false;
             }
 
@@ -154,23 +154,23 @@ int main(int argc, char **argv)
         shader_blocks.push_back(acul::move(block));
     }
 
-    umbf::Header header;
+    umbf::header header;
     header.vendor_sign = UMBF_VENDOR_ID;
     header.vendor_version = UMBF_VERSION;
     header.spec_version = UMBF_VERSION;
     header.type_sign = umbf::sign_block::format::raw;
 
-    umbf::registry::HashResolver resolver;
+    umbf::registry::hashmap_resolver resolver;
     resolver.block_streams.emplace(static_cast<u32>(AGRB_TYPE_ID_SHADER), &agrb::streams::shader);
     resolver.block_streams.emplace(static_cast<u32>(AGRB_SIGN_ID_SHADER), &agrb::streams::shader);
     umbf::insert_default_segment_codecs(resolver);
     umbf::registry::resolver = &resolver;
 
-    umbf::WriteDescriptor file;
+    umbf::write_descriptor file;
     const auto create_result = umbf::create_write_descriptor(cfg.output_file, header, file, cfg.compression);
     if (!create_result.success())
     {
-        acul::fprintf(stderr, "Failed to create umbf file '%s'\n", cfg.output_file.c_str());
+        acul::fprintf(stderr, "failed to create umbf file '%s'\n", cfg.output_file.c_str());
         agrb::destroy_library();
         return 2;
     }

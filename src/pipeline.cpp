@@ -1,6 +1,6 @@
+#include <acul/io/fs/file.hpp>
 #include <acul/memory/shared_ptr.hpp>
 #include <acul/utility.hpp>
-#include <acul/io/fs/file.hpp>
 #include <agrb/pipeline.hpp>
 
 namespace agrb
@@ -111,18 +111,18 @@ namespace agrb
         const auto key = library_path.str();
         if (_libraries.contains(key)) return acul::make_op_success();
 
-        auto file = acul::make_shared<umbf::ReadDescriptor>();
+        auto file = acul::make_shared<umbf::read_descriptor>();
         ACUL_TRY(umbf::create_read_descriptor(key, *file));
         if (!file->file) return acul::make_op_error(ACUL_OP_NULLPTR);
-        if (file->file->type_sign != umbf::sign_block::format::raw)
-            return acul::make_op_error(ACUL_OP_ERROR_GENERIC);
+        if (file->file->type_sign != umbf::sign_block::format::raw) return acul::make_op_error(ACUL_OP_ERROR_GENERIC);
         for (auto block = file->begin(); block != file->end(); ++block)
         {
             if (block->signature != AGRB_SIGN_ID_SHADER) continue;
             auto value = umbf::get_block(block);
             acul::shared_ptr<agrb::shader_block> shader;
-            if (value) shader = acul::make_shared<agrb::shader_block>(
-                acul::move(*static_cast<agrb::shader_block *>(value.get())));
+            if (value)
+                shader =
+                    acul::make_shared<agrb::shader_block>(acul::move(*static_cast<agrb::shader_block *>(value.get())));
             if (shader) _shaders[shader->id].data = acul::move(shader);
         }
         _libraries.emplace(key, acul::move(file));
@@ -157,14 +157,14 @@ namespace agrb
 
     namespace streams
     {
-        void write_shader(acul::bin_stream &stream, umbf::Block *block)
+        void write_shader(acul::bin_stream &stream, umbf::block *block)
         {
             auto *shader = (shader_block *)block;
             u64 code_size = static_cast<u64>(shader->code.size());
             stream.write(shader->id).write<u64>(code_size).write(shader->code.data(), shader->code.size());
         }
 
-        umbf::Block *read_shader(acul::bin_stream &stream)
+        umbf::block *read_shader(acul::bin_stream &stream)
         {
             shader_block *block = acul::alloc<shader_block>();
             u64 code_size = 0;
@@ -174,6 +174,6 @@ namespace agrb
             return block;
         }
 
-        const umbf::registry::BlockStream shader{read_shader, write_shader};
+        const umbf::registry::block_stream shader{read_shader, write_shader};
     } // namespace streams
 } // namespace agrb

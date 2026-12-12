@@ -90,7 +90,7 @@ namespace agrb
     {
     };
 
-    struct shader_block final : umbf::Block
+    struct shader_block final : umbf::block
     {
         u64 id;
         acul::vector<char> code;
@@ -174,7 +174,7 @@ namespace agrb
 
     private:
         acul::hashmap<u64, shader_module> _shaders;
-        acul::hashmap<acul::string, acul::shared_ptr<umbf::ReadDescriptor>> _libraries;
+        acul::hashmap<acul::string, acul::shared_ptr<umbf::read_descriptor>> _libraries;
     };
 
     template <typename T>
@@ -314,6 +314,6 @@ namespace agrb
 
     namespace streams
     {
-        extern AGRB_EXPORT const umbf::registry::BlockStream shader;
+        extern AGRB_EXPORT const umbf::registry::block_stream shader;
     } // namespace streams
 } // namespace agrb

@@ -84,7 +84,7 @@ void check_move_to_buffer(device &d)
 void test_buffer()
 {
     init_library();
-    Enviroment env;
+    enviroment env;
     init_environment(env);
     check_buffer_construct(env.d);
     check_buffer_ubo(env.d);

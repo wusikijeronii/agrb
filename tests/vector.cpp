@@ -157,7 +157,7 @@ void test_vector_iterators(device &d)
 void test_vector()
 {
     init_library();
-    Enviroment env;
+    enviroment env;
     init_environment(env);
 
     test_vector_basic(env.d);

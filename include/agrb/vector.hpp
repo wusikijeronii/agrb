@@ -9,7 +9,7 @@
 
 namespace agrb
 {
-    struct vector_result_flag_bits
+    struct vector_result_flags_scope
     {
         enum enum_type : u8
         {
@@ -17,9 +17,8 @@ namespace agrb
             success = 0x1,
             buffer_reallocated = 0x2
         };
-        using flag_bitmask = acul::true_type;
     };
-    using vector_result_flags = acul::flags<vector_result_flag_bits>;
+    ACUL_ENUM_FLAGS(vector_result_flags);
 
     template <typename T>
     class vector
@@ -102,10 +101,10 @@ namespace agrb
 
         vector_result_flags reserve(size_type new_capacity)
         {
-            if (new_capacity <= capacity()) return vector_result_flag_bits::success;
+            if (new_capacity <= capacity()) return vector_result_flags::success;
             _data.instance_count = new_capacity;
-            if (!reallocate(false)) return vector_result_flag_bits::none;
-            return vector_result_flag_bits::success | vector_result_flag_bits::buffer_reallocated;
+            if (!reallocate(false)) return vector_result_flags::none;
+            return vector_result_flags::success | vector_result_flags::buffer_reallocated;
         }
 
         vector_result_flags resize(size_type new_size)
@@ -113,21 +112,21 @@ namespace agrb
             if (new_size > capacity())
             {
                 _data.instance_count = new_size;
-                if (!reallocate(false)) return vector_result_flag_bits::none;
+                if (!reallocate(false)) return vector_result_flags::none;
                 _size = new_size;
-                return vector_result_flag_bits::success | vector_result_flag_bits::buffer_reallocated;
+                return vector_result_flags::success | vector_result_flags::buffer_reallocated;
             }
             _size = new_size;
-            return vector_result_flag_bits::success;
+            return vector_result_flags::success;
         }
 
         vector_result_flags push_back(const_reference value)
         {
-            vector_result_flags result = vector_result_flag_bits::success;
+            vector_result_flags result = vector_result_flags::success;
             if (_size >= capacity())
             {
-                if (!reallocate(_size + 1)) return vector_result_flag_bits::none;
-                result |= vector_result_flag_bits::buffer_reallocated;
+                if (!reallocate(_size + 1)) return vector_result_flags::none;
+                result |= vector_result_flags::buffer_reallocated;
             }
             write_to_buffer(_data, (void *)&value, sizeof(value_type), _size * _data.alignment_size);
             ++_size;
@@ -358,8 +357,8 @@ namespace agrb
         {
             ACUL_ASSERT(is_inited());
             _data.instance_count = acul::get_growth_size_aligned(static_cast<u32>(_size));
-            if (!reallocate(false)) return vector_result_flag_bits::none;
-            return vector_result_flag_bits::success | vector_result_flag_bits::buffer_reallocated;
+            if (!reallocate(false)) return vector_result_flags::none;
+            return vector_result_flags::success | vector_result_flags::buffer_reallocated;
         }
 
     private:

@@ -2,7 +2,7 @@
 
 using namespace agrb;
 
-void init_environment(Enviroment &env)
+void init_environment(enviroment &env)
 {
     device_create_ctx ctx;
     ctx.set_device_extensions_optional(

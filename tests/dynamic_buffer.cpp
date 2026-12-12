@@ -7,7 +7,7 @@ using namespace agrb;
 void test_dynamic_buffer()
 {
     init_library();
-    Enviroment env;
+    enviroment env;
     init_environment(env);
 
     managed_buffer configuration;

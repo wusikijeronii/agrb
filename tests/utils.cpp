@@ -7,7 +7,7 @@ using namespace agrb;
 void test_utils()
 {
     init_library();
-    Enviroment env;
+    enviroment env;
     init_environment(env);
 
     const u32 width = 16, height = 16, pixel_size = 4;
