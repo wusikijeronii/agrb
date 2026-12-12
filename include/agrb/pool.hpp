@@ -1,5 +1,7 @@
 #pragma once
 
+#include <acul/algorithm.hpp>
+#include <acul/utility.hpp>
 #include <acul/queue.hpp>
 #include <acul/vector.hpp>
 
@@ -53,7 +55,7 @@ namespace agrb
                 size_t old_size = _data.size();
                 _data.resize(old_size + size);
                 allocator.alloc(_data.data() + old_size, size);
-                std::copy_n(_data.data() + old_size, size, pData + i);
+                acul::copy_n(_data.data() + old_size, size, pData + i);
                 _size = _data.size();
                 _pos = _size;
             }
@@ -61,10 +63,10 @@ namespace agrb
 
         void release(T data)
         {
-            auto it = std::find(_data.begin(), _data.end(), data);
+            auto it = acul::find(_data.begin(), _data.end(), data);
             if (it != _data.end())
             {
-                size_t index = std::distance(_data.begin(), it);
+                size_t index = acul::distance(_data.begin(), it);
                 _released.push(index);
             }
         }

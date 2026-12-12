@@ -6,24 +6,24 @@
 
 namespace
 {
-    using V = amal::vec3;
-    using UV = amal::vec2;
-    using SamplePair = std::array<V, 2>;
+    using vec = amal::vec3;
+    using tex_coord = amal::vec2;
+    using sample_pair = std::array<vec, 2>;
 
-    SamplePair bake(const agrb::diffuse_texture_material &material, bool flip, bool sun)
+    sample_pair bake(const agrb::diffuse_texture_material &material, bool flip, bool sun)
     {
         agrb::preview_gi_grid grid({-.3f, -1.4f, -1.4f}, {1.4f, 1.4f, 1.4f}, 24, agrb::diffuse_gi_quality::fast);
-        const V n{1, 0, 0};
+        const vec n{1, 0, 0};
         const agrb::diffuse_vertex a{{0, -1, -1}, n}, b{{0, 1, -1}, n}, c{{0, 1, 1}, n}, d{{0, -1, 1}, n};
         float u = float(flip), v = 1 - u;
-        grid.add_textured_triangle(a, b, c, {UV{u, 0}, UV{v, 0}, UV{v, 1}}, material);
-        grid.add_textured_triangle(a, c, d, {UV{u, 0}, UV{v, 1}, UV{u, 1}}, material);
-        const agrb::diffuse_light light{{1, 0, 0}, V{6}, true};
+        grid.add_textured_triangle(a, b, c, {tex_coord{u, 0}, tex_coord{v, 0}, tex_coord{v, 1}}, material);
+        grid.add_textured_triangle(a, c, d, {tex_coord{u, 0}, tex_coord{v, 1}, tex_coord{u, 1}}, material);
+        const agrb::diffuse_light light{{1, 0, 0}, vec{6}, true};
         grid.bake(sun ? std::span{&light, 1u} : std::span<const agrb::diffuse_light>{});
         return {grid.sample({.42f, -.50f, 0}, -n), grid.sample({.42f, .50f, 0}, -n)};
     }
 
-    void check_sides(const SamplePair &samples)
+    void check_sides(const sample_pair &samples)
     {
         if (samples[0].x < .05f || samples[1].z < .05f || samples[0].x < samples[0].z * 1.5f ||
             samples[1].z < samples[1].x * 1.5f)
@@ -44,7 +44,7 @@ void test_fast_gi_textures()
         throw std::runtime_error("Incorrect GI texture transfer function, wrapping, or footprint");
     const float hdr_pixels[4]{3.5f, .125f, 2.f, 1.f};
     const agrb::diffuse_texture hdr(hdr_pixels, 1, 1, VK_FORMAT_R32G32B32A32_SFLOAT);
-    if (hdr.sample({0, 0}, {1, 1}, true) != V{3.5f, .125f, 2.f})
+    if (hdr.sample({0, 0}, {1, 1}, true) != vec{3.5f, .125f, 2.f})
         throw std::runtime_error("Linear HDR emission was clipped or gamma-corrected");
     std::array<std::array<uint8_t, 4>, 257> large{};
     large.back()[0] = 255;
@@ -52,16 +52,16 @@ void test_fast_gi_textures()
     if (std::abs(odd.sample({.5f, 0}, {1, 0}, true).x - 1.f / 257) > .000001f)
         throw std::runtime_error("Bounded reduction dropped the non-power-of-two edge");
     agrb::diffuse_texture_material mat;
-    mat.emission_radiance = V{3};
+    mat.emission_radiance = vec{3};
     mat.emission_map = &image;
     const auto emission = bake(mat, false, false), flipped = bake(mat, true, false);
     check_sides(emission);
     check_sides({flipped[1], flipped[0]});
-    mat.emission_radiance = V{0};
+    mat.emission_radiance = vec{0};
     mat.emission_map = nullptr;
     mat.albedo_map = &image;
     const auto off = bake(mat, false, false), albedo = bake(mat, false, true);
-    if (off[0] != V{0} || off[1] != V{0}) throw std::runtime_error("Unlit textured donor added energy");
+    if (off[0] != vec{0} || off[1] != vec{0}) throw std::runtime_error("Unlit textured donor added energy");
     check_sides(albedo);
     mat.albedo_map = nullptr;
     mat.metallic = 1;

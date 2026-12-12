@@ -15,35 +15,35 @@ namespace agrb
 {
     namespace
     {
-        using V = amal::vec3;
-        using Cell = std::array<int, 3>;
+        using vec = amal::vec3;
+        using cell_index = std::array<int, 3>;
         constexpr float inf = std::numeric_limits<float>::infinity();
         constexpr unsigned max_donors = 96;
 
-        float peak(V v) { return std::max({v.x, v.y, v.z}); }
-        bool finite(V v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
-        Cell voxel(V p) { return {int(std::floor(p.x)), int(std::floor(p.y)), int(std::floor(p.z))}; }
-        V coordinates(Cell p) { return V{float(p[0]), float(p[1]), float(p[2])}; }
-        V unit(V n)
+        float peak(vec v) { return std::max({v.x, v.y, v.z}); }
+        bool finite(vec v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+        cell_index voxel(vec p) { return {int(std::floor(p.x)), int(std::floor(p.y)), int(std::floor(p.z))}; }
+        vec coordinates(cell_index p) { return vec{float(p[0]), float(p[1]), float(p[2])}; }
+        vec unit(vec n)
         {
             const float length = amal::length(n);
-            return length > 0 && std::isfinite(length) ? n / length : V{0.0f};
+            return length > 0 && std::isfinite(length) ? n / length : vec{0.0f};
         }
 
         // A triangle clipped to an axis-aligned box has at most nine vertices.
-        struct Polygon
+        struct polygon
         {
-            std::array<V, 12> points{};
+            std::array<vec, 12> points{};
             unsigned count = 0;
         };
 
-        Polygon clip(const Polygon &in, unsigned axis, float boundary, bool lower)
+        polygon clip(const polygon &in, unsigned axis, float boundary, bool lower)
         {
-            Polygon out;
-            V a = in.points[in.count - 1];
+            polygon out;
+            vec a = in.points[in.count - 1];
             for (unsigned i = 0; i < in.count; ++i)
             {
-                const V b = in.points[i];
+                const vec b = in.points[i];
                 const float da = a[axis] - boundary, db = b[axis] - boundary;
                 if ((da < 0 && db > 0) || (da > 0 && db < 0)) out.points[out.count++] = a + (b - a) * (da / (da - db));
                 if (lower ? db >= 0 : db <= 0) out.points[out.count++] = b;
@@ -53,7 +53,7 @@ namespace agrb
         }
 
         template <typename F>
-        void visit_slices(const Polygon &polygon, unsigned axis, unsigned extent, F visit)
+        void visit_slices(const polygon &polygon, unsigned axis, unsigned extent, F visit)
         {
             float low = polygon.points[0][axis], high = low;
             for (unsigned i = 1; i < polygon.count; ++i)
@@ -78,12 +78,12 @@ namespace agrb
             }
         }
 
-        V diffuse_color(V rho) { return finite(rho) ? amal::clamp(rho, V{0}, V{1}) : V{0}; }
-        V emitted_color(V Le) { return finite(Le) ? amal::max(Le, V{0}) : V{0}; }
+        vec diffuse_color(vec rho) { return finite(rho) ? amal::clamp(rho, vec{0}, vec{1}) : vec{0}; }
+        vec emitted_color(vec Le) { return finite(Le) ? amal::max(Le, vec{0}) : vec{0}; }
 
-        struct Patch
+        struct patch
         {
-            V p, visibility_origin, normal, rho, emission, exitance;
+            vec p, visibility_origin, normal, rho, emission, exitance;
             float area;
             double accumulated_flux;
             size_t id;
@@ -95,7 +95,7 @@ namespace agrb
     {
         struct colors
         {
-            V rho{0}, emission{0};
+            vec rho{0}, emission{0};
         };
         struct material
         {
@@ -107,8 +107,8 @@ namespace agrb
         std::unordered_map<size_t, colors> bin_colors;
         bool palette_dirty = false, palette_emits = false;
         std::uint64_t builds = 0;
-        std::vector<V> receiver_points, donor_points;
-        std::vector<detail::Triangle> triangles;
+        std::vector<vec> receiver_points, donor_points;
+        std::vector<detail::triangle> triangles;
 
         void update_palette()
         {
@@ -130,26 +130,26 @@ namespace agrb
         }
 
         // Area-integrated emission per occupied orientation bin. Allocate only if a mesh emits.
-        std::vector<V> emission;
-        std::optional<detail::Visibility> tree;
+        std::vector<vec> emission;
+        std::optional<detail::visibility> tree;
         // One byte per probe for donors active during the last lighting solve. The
         // mapping is stable for a fixed mesh and independent of the light intensities.
         std::unordered_map<size_t, std::vector<unsigned char>> visibility;
 
-        bool blocked(V from, V to) const
+        bool blocked(vec from, vec to) const
         {
-            const V d = to - from;
+            const vec d = to - from;
             const float length = amal::length(d);
             // Coordinates are in cells. The inward clipping covers floating-point
             // error when rays terminate exactly on their own source/receiver triangle.
             constexpr float epsilon = 0.0002f;
             if (!(length > 2 * epsilon)) return false;
-            const V ray = d / length;
+            const vec ray = d / length;
             return tree->blocked(from + epsilon * ray, ray, length - 2 * epsilon);
         }
     };
 
-    preview_gi_grid::preview_gi_grid(V minimum, V maximum, unsigned resolution)
+    preview_gi_grid::preview_gi_grid(vec minimum, vec maximum, unsigned resolution)
         : preview_gi_grid(minimum, maximum, resolution, diffuse_gi_quality::preview)
     {
     }
@@ -182,15 +182,15 @@ namespace agrb
     preview_gi_grid::preview_gi_grid(preview_gi_grid &&) noexcept = default;
     preview_gi_grid &preview_gi_grid::operator=(preview_gi_grid &&) noexcept = default;
 
-    preview_gi_grid::preview_gi_grid(V minimum, V maximum, unsigned resolution, diffuse_gi_quality quality)
+    preview_gi_grid::preview_gi_grid(vec minimum, vec maximum, unsigned resolution, diffuse_gi_quality quality)
     {
-        const V extent = maximum - minimum;
+        const vec extent = maximum - minimum;
         if (!finite(minimum) || !finite(extent) || extent.x < 0 || extent.y < 0 || extent.z < 0 || !resolution ||
             resolution > max_axis_cells)
             throw std::invalid_argument("Invalid preview irradiance grid bounds or resolution");
         if (quality == diffuse_gi_quality::fast) _fast = std::make_unique<fast_geometry>();
         _cell_size = std::max(1e-6f, peak(extent) / resolution);
-        _origin = minimum - V{_cell_size * 1.5f};
+        _origin = minimum - vec{_cell_size * 1.5f};
         size_t count = 1;
         for (unsigned i = 0; i < 3; ++i)
         {
@@ -202,26 +202,26 @@ namespace agrb
         _field.resize(count * 6, amal::vec4{0.0f});
     }
 
-    size_t preview_gi_grid::index(Cell p) const { return (p[2] * _dims[1] + p[1]) * _dims[0] + p[0]; }
-    bool preview_gi_grid::inside(Cell p) const
+    size_t preview_gi_grid::index(cell_index p) const { return (p[2] * _dims[1] + p[1]) * _dims[0] + p[0]; }
+    bool preview_gi_grid::inside(cell_index p) const
     {
         return unsigned(p[0]) < _dims[0] && unsigned(p[1]) < _dims[1] && unsigned(p[2]) < _dims[2];
     }
 
     void preview_gi_grid::add_triangle(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
-                                       const V &rho)
+                                       const vec &rho)
     {
-        add_triangle(a, b, c, rho, V{0});
+        add_triangle(a, b, c, rho, vec{0});
     }
 
     void preview_gi_grid::add_triangle(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
-                                       const V &rho, const V &emission_radiance)
+                                       const vec &rho, const vec &emission_radiance)
     {
         ingest(a, b, c, rho, emission_radiance, nullptr);
     }
 
     void preview_gi_grid::add_triangle(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
-                                       const V &rho, const V &emission_radiance, std::uint64_t material_id)
+                                       const vec &rho, const vec &emission_radiance, std::uint64_t material_id)
     {
         ingest(a, b, c, rho, emission_radiance, &material_id);
     }
@@ -230,10 +230,10 @@ namespace agrb
                                                 const diffuse_vertex &c, const std::array<amal::vec2, 3> &uv,
                                                 const diffuse_texture_material &material)
     {
-        ingest(a, b, c, V{0}, material.emission_radiance, nullptr, &uv, &material);
+        ingest(a, b, c, vec{0}, material.emission_radiance, nullptr, &uv, &material);
     }
 
-    bool preview_gi_grid::set_material(std::uint64_t id, const V &rho, const V &emission)
+    bool preview_gi_grid::set_material(std::uint64_t id, const vec &rho, const vec &emission)
     {
         if (!_fast) return false;
         auto it = _fast->materials.find(id);
@@ -249,23 +249,23 @@ namespace agrb
     std::uint64_t preview_gi_grid::visibility_build_count() const noexcept { return _fast ? _fast->builds : 0; }
 
     void preview_gi_grid::ingest(const diffuse_vertex &a, const diffuse_vertex &b, const diffuse_vertex &c,
-                                 const V &rho, const V &emission_radiance, const std::uint64_t *material_id,
+                                 const vec &rho, const vec &emission_radiance, const std::uint64_t *material_id,
                                  const std::array<amal::vec2, 3> *uv, const diffuse_texture_material *maps)
     {
-        const Polygon tri{{(a.position - _origin) / _cell_size, (b.position - _origin) / _cell_size,
+        const polygon tri{{(a.position - _origin) / _cell_size, (b.position - _origin) / _cell_size,
                            (c.position - _origin) / _cell_size},
                           3};
         const auto &p = tri.points;
         if (!finite(p[0]) || !finite(p[1]) || !finite(p[2])) return;
-        V normal = unit(amal::cross(p[1] - p[0], p[2] - p[0]));
+        vec normal = unit(amal::cross(p[1] - p[0], p[2] - p[0]));
         if (amal::dot(normal, normal) == 0) return;
         if (amal::dot(normal, a.normal + b.normal + c.normal) < 0) normal = -normal;
         unsigned axis = 0;
         for (unsigned i = 1; i < 3; ++i)
             if (std::abs(normal[i]) > std::abs(normal[axis])) axis = i;
         const unsigned face = 2 * axis + (normal[axis] < 0);
-        const V color = diffuse_color(rho);
-        const V emission = emitted_color(emission_radiance);
+        const vec color = diffuse_color(rho);
+        const vec emission = emitted_color(emission_radiance);
         fast_geometry::material *tracked = nullptr;
         if (_fast && material_id)
         {
@@ -276,29 +276,29 @@ namespace agrb
         const bool emits = _fast && !tracked && peak(emission) > 0;
         if (_fast)
         {
-            if (emits && _fast->emission.empty()) _fast->emission.resize(6 * _surfaces.size(), V{0});
+            if (emits && _fast->emission.empty()) _fast->emission.resize(6 * _surfaces.size(), vec{0});
             _fast->tree.reset();
             _fast->visibility.clear();
-            const V ab = p[1] - p[0], ac = p[2] - p[0];
+            const vec ab = p[1] - p[0], ac = p[2] - p[0];
             _fast->triangles.push_back({p[0], ab, ac, normal, 0.5f * amal::length(amal::cross(ab, ac))});
         }
-        // Map a clipped point back to the authored UV triangle using its largest projected area.
+        // Map a clipped point back to the authored tex_coord triangle using its largest projected area.
         const unsigned x = (axis + 1) % 3, y = (axis + 2) % 3;
         amal::vec2 grad_x{0}, grad_y{0};
         if (maps)
         {
-            const V e1 = p[1] - p[0], e2 = p[2] - p[0];
+            const vec e1 = p[1] - p[0], e2 = p[2] - p[0];
             const auto t1 = (*uv)[1] - (*uv)[0], t2 = (*uv)[2] - (*uv)[0];
             const float det = e1[x] * e2[y] - e2[x] * e1[y];
             grad_x = (t1 * e2[y] - t2 * e1[y]) / det;
             grad_y = (t2 * e1[x] - t1 * e2[x]) / det;
         }
-        auto texcoord = [&](V q) { return (*uv)[0] + grad_x * (q[x] - p[0][x]) + grad_y * (q[y] - p[0][y]); };
-        auto accumulate = [&](Cell cell, const Polygon &part) {
+        auto texcoord = [&](vec q) { return (*uv)[0] + grad_x * (q[x] - p[0][x]) + grad_y * (q[y] - p[0][y]); };
+        auto accumulate = [&](cell_index cell, const polygon &part) {
             auto &bin = _surfaces[index(cell)][face];
             for (unsigned i = 2; i < part.count; ++i)
             {
-                const V u = part.points[0], v = part.points[i - 1], w = part.points[i];
+                const vec u = part.points[0], v = part.points[i - 1], w = part.points[i];
                 const float area = 0.5f * amal::length(amal::cross(v - u, w - u));
                 if (!(area > 0)) continue;
                 bin.area += area;
@@ -314,7 +314,7 @@ namespace agrb
                     for (const auto corner : {a, b, c})
                     {
                         const auto st = (corner + center) * .5f;
-                        const V base = maps->albedo_map ? maps->albedo_map->sample(st, span, true) : V{1};
+                        const vec base = maps->albedo_map ? maps->albedo_map->sample(st, span, true) : vec{1};
                         const float metal = maps->metallic_roughness_map
                                                 ? maps->metallic_roughness_map->sample(st, span, false).z
                                                 : 1.f;
@@ -322,7 +322,7 @@ namespace agrb
                             diffuse_reflectance(maps->base_color * base, maps->metallic * metal) * (area / 3.f);
                         if (emits)
                         {
-                            const V radiance = maps->emission_map ? maps->emission_map->sample(st, span, true) : V{1};
+                            const vec radiance = maps->emission_map ? maps->emission_map->sample(st, span, true) : vec{1};
                             _fast->emission[6 * index(cell) + face] +=
                                 emitted_color(emission * radiance) * (area / 3.f);
                         }
@@ -334,7 +334,7 @@ namespace agrb
                 if (emits) _fast->emission[6 * index(cell) + face] += emission * area;
             }
         };
-        const auto in_grid = [this](V v) {
+        const auto in_grid = [this](vec v) {
             return v.x >= 0 && v.x < _dims[0] && v.y >= 0 && v.y < _dims[1] && v.z >= 0 && v.z < _dims[2];
         };
         if (in_grid(p[0]) && in_grid(p[1]) && in_grid(p[2]))
@@ -346,18 +346,18 @@ namespace agrb
                 return;
             }
         }
-        visit_slices(tri, 0, _dims[0], [&](int x, const Polygon &column) {
-            visit_slices(column, 1, _dims[1], [&](int y, const Polygon &row) {
-                visit_slices(row, 2, _dims[2], [&](int z, const Polygon &piece) { accumulate({x, y, z}, piece); });
+        visit_slices(tri, 0, _dims[0], [&](int x, const polygon &column) {
+            visit_slices(column, 1, _dims[1], [&](int y, const polygon &row) {
+                visit_slices(row, 2, _dims[2], [&](int z, const polygon &piece) { accumulate({x, y, z}, piece); });
             });
         });
     }
 
-    bool preview_gi_grid::occluded(V start, V end) const
+    bool preview_gi_grid::occluded(vec start, vec end) const
     {
-        Cell p = voxel(start), goal = voxel(end), step{};
-        const V delta = end - start;
-        V next{inf}, increment{inf};
+        cell_index p = voxel(start), goal = voxel(end), step{};
+        const vec delta = end - start;
+        vec next{inf}, increment{inf};
         for (unsigned i = 0; i < 3; ++i)
             if (delta[i] != 0)
             {
@@ -398,17 +398,17 @@ namespace agrb
         if (_fast) _fast->update_palette();
         // Surface cells carry two ambient cubes at the area-weighted surface centroid.
         // Integrating on each side preserves thin opaque sheets during interpolation.
-        struct Plane
+        struct plane
         {
-            V normal;
+            vec normal;
             float offset;
         };
-        struct Sheet
+        struct sheet
         {
-            V point, normal;
+            vec point, normal;
         };
-        std::vector<Sheet> sheets(_surfaces.size());
-        std::vector<Plane> planes;
+        std::vector<sheet> sheets(_surfaces.size());
+        std::vector<plane> planes;
         std::vector<size_t> starts(_surfaces.size() + 1);
         _field.assign(_surfaces.size() * 6, amal::vec4{0});
         for (size_t i = 0; i < _surfaces.size(); ++i)
@@ -418,18 +418,18 @@ namespace agrb
             const auto largest = std::max_element(bins.begin(), bins.end(),
                                                   [](const surface &a, const surface &b) { return a.area < b.area; });
             if (!(_occupied[i] = largest->area > 0)) continue;
-            Sheet sheet{V{0}, V{0}};
-            const V direction = unit(largest->normal);
+            struct sheet sheet{vec{0}, vec{0}};
+            const vec direction = unit(largest->normal);
             float area = 0;
             for (const auto &bin : bins)
             {
                 if (!(bin.area > 0)) continue;
-                const V n = unit(bin.normal), point = bin.position / bin.area;
+                const vec n = unit(bin.normal), point = bin.position / bin.area;
                 if (!_fast) planes.push_back({n, amal::dot(n, point)});
                 if (new_geometry)
                 {
-                    const V lo{float(i % _dims[0]), float(i / _dims[0] % _dims[1]), float(i / (_dims[0] * _dims[1]))};
-                    const V p = amal::clamp(point, lo + V{.0001f}, lo + V{.9999f});
+                    const vec lo{float(i % _dims[0]), float(i / _dims[0] % _dims[1]), float(i / (_dims[0] * _dims[1]))};
+                    const vec p = amal::clamp(point, lo + vec{.0001f}, lo + vec{.9999f});
                     _fast->donor_points[6 * i + size_t(&bin - bins.data())] = _fast->tree->surface_point(p, n);
                 }
                 sheet.point += bin.position;
@@ -455,11 +455,11 @@ namespace agrb
         // A conservative solid-voxel test self-shadows a curved receiver or a donor
         // viewed at grazing angles. Intersect local surface planes only over the
         // segment inside each crossed cell. End cells contain the ray's endpoints.
-        auto blocked = [&](V from, V to) {
+        auto blocked = [&](vec from, vec to) {
             if (_fast) return _fast->blocked(from, to);
-            Cell p = voxel(from), goal = voxel(to), step{};
-            const V d = to - from;
-            V next{inf}, increment{inf};
+            cell_index p = voxel(from), goal = voxel(to), step{};
+            const vec d = to - from;
+            vec next{inf}, increment{inf};
             for (unsigned k = 0; k < 3; ++k)
                 if (d[k] != 0)
                 {
@@ -489,28 +489,28 @@ namespace agrb
             }
             return false;
         };
-        auto illuminate = [&](const Patch &patch, bool shadows) {
-            V sum{0.0f};
+        auto illuminate = [&](const patch &patch, bool shadows) {
+            vec sum{0.0f};
             for (const auto &light : lights)
             {
                 if (!light.distant && (light.shape != diffuse_light_shape::point || light.ies_profile))
                 {
                     const float lux = detail::extended_illuminance(
                         light, _origin + patch.p * _cell_size, patch.normal, shadows,
-                        [&](V delta_m) { return !blocked(patch.visibility_origin, patch.p + delta_m / _cell_size); });
+                        [&](vec delta_m) { return !blocked(patch.visibility_origin, patch.p + delta_m / _cell_size); });
                     sum += light.intensity * lux;
                     continue;
                 }
-                const V delta = light.distant ? light.position_or_direction
+                const vec delta = light.distant ? light.position_or_direction
                                               : light.position_or_direction - (_origin + patch.p * _cell_size);
                 const float d2 = amal::dot(delta, delta);
                 if (!(d2 > 1e-14f) || !std::isfinite(d2)) continue;
-                const V l = delta / std::sqrt(d2);
+                const vec l = delta / std::sqrt(d2);
                 const float cosine = amal::dot(l, patch.normal);
                 if (cosine <= 0) continue;
                 // The shadow ray cannot encounter scene geometry outside the grid.
                 const float reach = std::min(std::sqrt(d2) / _cell_size, 2.0f * (max_axis_cells + 4));
-                const V end = patch.p + l * (light.distant ? 2.0f * (max_axis_cells + 4) : reach);
+                const vec end = patch.p + l * (light.distant ? 2.0f * (max_axis_cells + 4) : reach);
                 if (shadows && blocked(patch.visibility_origin, end)) continue;
                 sum += light.intensity * (cosine / (light.distant ? 1.0f : d2));
             }
@@ -518,21 +518,21 @@ namespace agrb
             // divides by pi for both reflected and self-emitted diffuse power.
             return sum * patch.rho + std::numbers::pi_v<float> * patch.emission;
         };
-        std::vector<Patch> candidates;
+        std::vector<patch> candidates;
         double flux = 0;
         for (size_t i = 0; i < _surfaces.size(); ++i)
         {
-            const V lo{float(i % _dims[0]), float(i / _dims[0] % _dims[1]), float(i / (_dims[0] * _dims[1]))};
+            const vec lo{float(i % _dims[0]), float(i / _dims[0] % _dims[1]), float(i / (_dims[0] * _dims[1]))};
             for (const auto &s : _surfaces[i])
             {
                 if (!(s.area > 0)) continue;
-                Patch patch{};
-                patch.p = amal::max(lo + V{0.0001f}, amal::min(lo + V{0.9999f}, s.position / s.area));
+                struct patch patch{};
+                patch.p = amal::max(lo + vec{0.0001f}, amal::min(lo + vec{0.9999f}, s.position / s.area));
                 patch.normal = unit(s.normal);
                 patch.rho = s.reflectance / s.area;
                 patch.area = s.area;
                 patch.id = 6 * i + size_t(&s - _surfaces[i].data());
-                patch.emission = has_emission ? _fast->emission[patch.id] / s.area : V{0};
+                patch.emission = has_emission ? _fast->emission[patch.id] / s.area : vec{0};
                 if (_fast && !_fast->bin_colors.empty())
                 {
                     if (auto it = _fast->bin_colors.find(patch.id); it != _fast->bin_colors.end())
@@ -553,16 +553,16 @@ namespace agrb
             }
         }
         const unsigned sample_limit = _fast ? 320u : max_donors;
-        std::vector<Patch> donors;
+        std::vector<patch> donors;
         for (size_t i = 0; i < std::min<size_t>(candidates.size(), sample_limit); ++i)
         {
-            Patch patch;
+            struct patch patch;
             if (candidates.size() <= sample_limit) patch = candidates[i];
             else
             {
                 const double slice = flux / sample_limit;
                 const auto selected = std::lower_bound(candidates.begin(), candidates.end(), (i + 0.5) * slice,
-                                                       [](const Patch &p, double f) { return p.accumulated_flux < f; });
+                                                       [](const struct patch &p, double f) { return p.accumulated_flux < f; });
                 patch = *selected;
                 // A bright patch may occupy several importance strata. Keep its combined
                 // solid angle and trace visibility only once.
@@ -590,18 +590,18 @@ namespace agrb
         auto integrate = [&](size_t begin, size_t end) {
             for (size_t i = begin; i < end; ++i)
             {
-                std::array<V, 2> exact{V{0}, V{0}};
+                std::array<vec, 2> exact{vec{0}, vec{0}};
                 const bool occupied = _occupied[i];
-                const V center = occupied ? sheets[i].point
-                                          : V{float(i % _dims[0]), float(i / _dims[0] % _dims[1]),
+                const vec center = occupied ? sheets[i].point
+                                          : vec{float(i % _dims[0]), float(i / _dims[0] % _dims[1]),
                                               float(i / (_dims[0] * _dims[1]))} +
-                                                V{0.5f};
+                                                vec{0.5f};
                 for (const auto &patch : donors)
                 {
-                    const V delta = patch.p - center;
+                    const vec delta = patch.p - center;
                     const float d2 = amal::dot(delta, delta);
                     if (d2 < 1e-8f) continue;
-                    const V l = delta / std::sqrt(d2);
+                    const vec l = delta / std::sqrt(d2);
                     const float cosine = -amal::dot(l, patch.normal);
                     if (cosine <= 0) continue;
                     if (patch.visibility)
@@ -611,7 +611,7 @@ namespace agrb
                         if (known == 2) continue;
                     }
                     else if (blocked(center, patch.visibility_origin)) continue;
-                    const V energy =
+                    const vec energy =
                         patch.exitance * (cosine * patch.area / (std::numbers::pi_v<float> * d2 + patch.area));
                     const float incidence = occupied ? amal::dot(l, sheets[i].normal) : 0;
                     if (_fast && occupied) exact[incidence < 0] += energy * std::abs(incidence);
@@ -625,10 +625,10 @@ namespace agrb
                     for (unsigned side = 0; side < 2; ++side)
                     {
                         const size_t first = side ? size_t(_field[6 * i].w) - 2 : 6 * i;
-                        const V n = side ? -sheets[i].normal : sheets[i].normal;
-                        V approx{0};
+                        const vec n = side ? -sheets[i].normal : sheets[i].normal;
+                        vec approx{0};
                         for (unsigned k = 0; k < 3; ++k)
-                            approx += V(_field[first + 2 * k + (n[k] < 0)]) * (n[k] * n[k]);
+                            approx += vec(_field[first + 2 * k + (n[k] < 0)]) * (n[k] * n[k]);
                         for (unsigned k = 0; k < 3; ++k)
                             if (approx[k] > 1e-8f)
                             {
@@ -650,32 +650,32 @@ namespace agrb
         else integrate(0, _surfaces.size());
     }
 
-    V preview_gi_grid::sample(V position, V normal) const { return sample(position, normal, normal); }
+    vec preview_gi_grid::sample(vec position, vec normal) const { return sample(position, normal, normal); }
 
-    V preview_gi_grid::sample(V position, V geometric_normal, V shading_normal) const
+    vec preview_gi_grid::sample(vec position, vec geometric_normal, vec shading_normal) const
     {
-        const V p = (position - _origin) / _cell_size, side = unit(geometric_normal), n = unit(shading_normal);
+        const vec p = (position - _origin) / _cell_size, side = unit(geometric_normal), n = unit(shading_normal);
         if (!finite(p) || p.x < 0 || p.y < 0 || p.z < 0 || p.x >= _dims[0] || p.y >= _dims[1] || p.z >= _dims[2] ||
             amal::dot(n, n) == 0 || amal::dot(side, side) == 0)
-            return V{0};
+            return vec{0};
         const bool surface = _field[6 * index(voxel(p))].w >= 2;
-        const V lookup = p + side * (surface ? 0.0f : 0.65f) - V{0.5f};
-        const Cell base = voxel(lookup);
-        const V f = lookup - coordinates(base);
-        V result{0};
+        const vec lookup = p + side * (surface ? 0.0f : 0.65f) - vec{0.5f};
+        const cell_index base = voxel(lookup);
+        const vec f = lookup - coordinates(base);
+        vec result{0};
         float sum = 0;
         for (int z = 0; z <= 1; ++z)
             for (int y = 0; y <= 1; ++y)
                 for (int x = 0; x <= 1; ++x)
                 {
-                    const Cell q{base[0] + x, base[1] + y, base[2] + z};
+                    const cell_index q{base[0] + x, base[1] + y, base[2] + z};
                     if (!inside(q)) continue;
                     const auto *v = &_field[6 * index(q)];
-                    const V center = coordinates(q) + V{0.5f};
+                    const vec center = coordinates(q) + vec{0.5f};
                     float support = 1;
                     if (v[0].w >= 2)
                     {
-                        const V plane{v[1].w, v[2].w, v[3].w};
+                        const vec plane{v[1].w, v[2].w, v[3].w};
                         const float alignment = amal::dot(plane, side);
                         const float distance = amal::dot(plane, p) - v[4].w;
                         const bool front = surface ? alignment >= 0 : distance >= 0;
@@ -686,9 +686,9 @@ namespace agrb
                     else if (surface) support = std::clamp(4.f * amal::dot(side, center - p), 0.f, 1.f);
                     if (!surface && occluded(p, center)) continue;
                     const float w = support * (x ? f.x : 1 - f.x) * (y ? f.y : 1 - f.y) * (z ? f.z : 1 - f.z);
-                    for (unsigned k = 0; k < 3; ++k) result += V(v[2 * k + (n[k] < 0)]) * (w * n[k] * n[k]);
+                    for (unsigned k = 0; k < 3; ++k) result += vec(v[2 * k + (n[k] < 0)]) * (w * n[k] * n[k]);
                     sum += w;
                 }
-        return sum > 0 ? result / sum : V{0};
+        return sum > 0 ? result / sum : vec{0};
     }
 } // namespace agrb

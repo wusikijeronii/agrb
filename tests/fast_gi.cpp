@@ -6,16 +6,16 @@
 
 namespace
 {
-    using V = amal::vec3;
-    struct Aperture
+    using vec = amal::vec3;
+    struct aperture
     {
         std::vector<agrb::diffuse_vertex> vertices;
         std::vector<agrb::diffuse_triangle> triangles;
 
-        void rectangle(float x, float y0, float y1, float z0, float z1, V rho)
+        void rectangle(float x, float y0, float y1, float z0, float z1, vec rho)
         {
             const auto n = static_cast<unsigned>(vertices.size());
-            for (auto p : {V{x, y0, z0}, V{x, y1, z0}, V{x, y1, z1}, V{x, y0, z1}}) vertices.push_back({p, {1, 0, 0}});
+            for (auto p : {vec{x, y0, z0}, vec{x, y1, z0}, vec{x, y1, z1}, vec{x, y0, z1}}) vertices.push_back({p, {1, 0, 0}});
             triangles.push_back({{n, n + 1, n + 2}, rho});
             triangles.push_back({{n, n + 2, n + 3}, rho});
         }
@@ -34,13 +34,13 @@ namespace
 
 void test_fast_gi()
 {
-    Aperture scene;
-    scene.rectangle(0, -.045f, .045f, -.045f, .045f, V{.8f, 0, 0});
-    scene.rectangle(1, -1, -.055f, -1, 1, V{0});
-    scene.rectangle(1, .055f, 1, -1, 1, V{0});
+    aperture scene;
+    scene.rectangle(0, -.045f, .045f, -.045f, .045f, vec{.8f, 0, 0});
+    scene.rectangle(1, -1, -.055f, -1, 1, vec{0});
+    scene.rectangle(1, .055f, 1, -1, 1, vec{0});
     const agrb::diffuse_vertex receiver{{2, 0, 0}, {-1, 0, 0}};
     scene.vertices.push_back(receiver);
-    const agrb::diffuse_light light{{.5f, 0, 0}, V{1}, false};
+    const agrb::diffuse_light light{{.5f, 0, 0}, vec{1}, false};
     auto illumination = std::span(&light, 1);
     const float reference = agrb::bake_diffuse_bounce(scene.vertices, scene.triangles, illumination, 512).back().x;
     auto preview = scene.grid(agrb::diffuse_gi_quality::preview);
@@ -119,7 +119,7 @@ void test_fast_gi()
         throw std::runtime_error("Nearby rectangle disagrees with dense independent integration");
     // Add an opaque triangle pair after a successful solve; all previously visible segments must be invalidated.
     const size_t old = scene.triangles.size();
-    scene.rectangle(1, -.055f, .055f, -1, 1, V{0});
+    scene.rectangle(1, -.055f, .055f, -1, 1, vec{0});
     for (size_t i = old; i < scene.triangles.size(); ++i)
     {
         const auto &t = scene.triangles[i];

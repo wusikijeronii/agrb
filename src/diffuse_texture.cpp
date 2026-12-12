@@ -7,7 +7,7 @@ namespace agrb
 {
     namespace
     {
-        using V = amal::vec3;
+        using vec = amal::vec3;
         constexpr unsigned limit = 64;
         const auto srgb_lut = [] {
             std::array<float, 256> result{};
@@ -19,9 +19,9 @@ namespace agrb
             return result;
         }();
 
-        V read_linear(const void *pixels, size_t offset, VkFormat format)
+        vec read_linear(const void *pixels, size_t offset, VkFormat format)
         {
-            V result;
+            vec result;
             for (unsigned k = 0; k < 3; ++k)
             {
                 const size_t i = offset + k;
@@ -45,7 +45,7 @@ namespace agrb
             return result;
         }
 
-        V lerp(V a, V b, float t) { return a * (1 - t) + b * t; }
+        vec lerp(vec a, vec b, float t) { return a * (1 - t) + b * t; }
     } // namespace
 
     diffuse_texture::diffuse_texture(const void *rgba, unsigned width, unsigned height, VkFormat format)
@@ -80,15 +80,15 @@ namespace agrb
                         }
                     }
                 const size_t k = y * top.width + x;
-                top.linear[k] = V(raw);
-                if (encoded) top.srgb[k] = V(color);
+                top.linear[k] = vec(raw);
+                if (encoded) top.srgb[k] = vec(color);
             }
         _levels.push_back(std::move(top));
         while (_levels.back().width > 1 || _levels.back().height > 1)
         {
             const auto &src = _levels.back();
             level dst{std::max(1u, src.width / 2), std::max(1u, src.height / 2), {}, {}};
-            auto reduce = [&](const std::vector<V> &input, std::vector<V> &output) {
+            auto reduce = [&](const std::vector<vec> &input, std::vector<vec> &output) {
                 if (input.empty()) return;
                 output.reserve(dst.width * dst.height);
                 for (unsigned y = 0; y < dst.height; ++y)
@@ -116,7 +116,7 @@ namespace agrb
 
     amal::vec3 diffuse_texture::sample(amal::vec2 uv, amal::vec2 footprint, bool color) const
     {
-        if (_levels.empty() || !std::isfinite(uv.x) || !std::isfinite(uv.y)) return V{0};
+        if (_levels.empty() || !std::isfinite(uv.x) || !std::isfinite(uv.y)) return vec{0};
         const auto &top = _levels.front();
         const float span = std::max({1.f, footprint.x * top.width, footprint.y * top.height});
         const float lod = std::min(std::log2(span), float(_levels.size() - 1));

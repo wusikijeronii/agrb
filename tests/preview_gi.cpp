@@ -6,8 +6,8 @@
 
 namespace
 {
-    using V = amal::vec3;
-    void plane(agrb::preview_gi_grid &grid, float x, V color, int divisions)
+    using vec = amal::vec3;
+    void plane(agrb::preview_gi_grid &grid, float x, vec color, int divisions)
     {
         for (int y = 0; y < divisions; ++y)
             for (int z = 0; z < divisions; ++z)
@@ -22,7 +22,7 @@ namespace
             }
     }
 
-    agrb::preview_gi_grid room(V rho, int divisions, bool barrier)
+    agrb::preview_gi_grid room(vec rho, int divisions, bool barrier)
     {
         agrb::preview_gi_grid grid({0, -2, -2}, {4, 2, 2}, 16);
         plane(grid, 0, rho, divisions);
@@ -43,15 +43,15 @@ namespace
         auto vertex = [](unsigned i, unsigned j) {
             const float theta = std::numbers::pi_v<float> * i / rings;
             const float phi = 2.f * std::numbers::pi_v<float> * (j % slices) / slices;
-            const V n{std::sin(theta) * std::cos(phi), std::cos(theta), std::sin(theta) * std::sin(phi)};
-            return agrb::diffuse_vertex{V{1.6f, 0, 0} + 0.9f * n, n};
+            const vec n{std::sin(theta) * std::cos(phi), std::cos(theta), std::sin(theta) * std::sin(phi)};
+            return agrb::diffuse_vertex{vec{1.6f, 0, 0} + 0.9f * n, n};
         };
         for (unsigned i = 0; i < rings; ++i)
             for (unsigned j = 0; j < slices; ++j)
             {
                 const auto a = vertex(i, j), b = vertex(i + 1, j), c = vertex(i + 1, j + 1), d = vertex(i, j + 1);
-                grid.add_triangle(a, b, c, V{0});
-                grid.add_triangle(a, c, d, V{0});
+                grid.add_triangle(a, b, c, vec{0});
+                grid.add_triangle(a, c, d, vec{0});
             }
         const agrb::diffuse_light light{{0.5f, 1, 0}, {1, 1, 1}, false};
         grid.bake(std::span(&light, 1));
@@ -62,8 +62,8 @@ namespace
             for (unsigned k = 0; k < 32; ++k)
             {
                 const float t = k / 32.f;
-                const V p = a.position + (b.position - a.position) * t;
-                const V n = a.normal + (b.normal - a.normal) * t;
+                const vec p = a.position + (b.position - a.position) * t;
+                const vec n = a.normal + (b.normal - a.normal) * t;
                 const float e = grid.sample(p, n).x;
                 if (j != 16 || k != 0) largest_jump = std::max(largest_jump, std::abs(e - previous));
                 previous = e;
@@ -80,8 +80,8 @@ void test_preview_gi()
 {
     curved_receiver();
     auto grid = room({0.8f, 0, 0}, 1, false);
-    const V facing{-1, 0, 0};
-    const V near = grid.sample({1, 0, 0}, facing), far = grid.sample({3, 0, 0}, facing);
+    const vec facing{-1, 0, 0};
+    const vec near = grid.sample({1, 0, 0}, facing), far = grid.sample({3, 0, 0}, facing);
     if (!(near.x > far.x && far.x > 0 && near.y == 0 && near.z == 0))
         throw std::runtime_error("Expected local red bounce with distance falloff");
     if (grid.sample({1, 0, 0}, {1, 0, 0}).x != 0) throw std::runtime_error("Back-facing probe received red light");
@@ -91,7 +91,7 @@ void test_preview_gi()
     const auto partition = room({0.8f, 0, 0}, 1, true);
     if (partition.sample({1, 0, 0}, facing).x <= 0 || partition.sample({3, 0, 0}, facing).x != 0)
         throw std::runtime_error("Opaque non-donor partition did not isolate the two sides");
-    const V tangent{0, 1, 0};
+    const vec tangent{0, 1, 0};
     if (partition.sample({2, 0, 0}, facing, tangent).x <= 0 || partition.sample({2, 0, 0}, {1, 0, 0}, tangent).x != 0)
         throw std::runtime_error("Tilted shading normal changed the visible side of the partition");
     if (grid.sample({-100, 0, 0}, facing).x != 0 || grid.data().size() > grid.max_values(16))

@@ -11,12 +11,12 @@ namespace agrb
 {
     namespace
     {
-        using Vec = amal::vec3;
+        using vec = amal::vec3;
         constexpr float pi = std::numbers::pi_v<float>;
         constexpr unsigned side = 32; // Quadrature grid for IBL integration.
 
         // Preetham, Shirley & Smits, SIGGRAPH 1999, Appendix A (doi:10.1145/311535.311545).
-        struct Perez
+        struct perez
         {
             float a, b, c, d, e;
             float operator()(float height, float angle, float cosine) const
@@ -26,11 +26,11 @@ namespace agrb
             }
         };
 
-        struct Sky
+        struct sky
         {
-            Vec sun, scale;
-            std::array<Perez, 3> laws;
-            Sky(float elevation, float t)
+            vec sun, scale;
+            std::array<perez, 3> laws;
+            sky(float elevation, float t)
             {
                 sun = {0, std::sin(elevation), std::cos(elevation)};
                 const float z = pi / 2 - elevation, z2 = z * z, z3 = z2 * z;
@@ -50,7 +50,7 @@ namespace agrb
                           -.067f * t + .3703f}}};
                 scale = {x / laws[0](1, z, sun.y), y / laws[1](1, z, sun.y), Y / laws[2](1, z, sun.y)};
             }
-            Vec operator()(Vec dir) const
+            vec operator()(vec dir) const
             {
                 const float c = std::clamp(amal::dot(dir, sun), -1.f, 1.f), g = std::acos(c);
                 const float x = scale.x * laws[0](dir.y, g, c), y = scale.y * laws[1](dir.y, g, c);
@@ -65,17 +65,17 @@ namespace agrb
         // Ground observer, spherical atmosphere, distances in kilometres. The first bounce
         // retains the Rayleigh and aerosol phase functions. For further bounces, integrate
         // the incident scattering orders over solid angle at altitude (isotropic closure).
-        struct Atmosphere
+        struct atmosphere
         {
             static constexpr float earth = 6371.f, top = 80.f;
             static constexpr float rayleigh_height = 8.f, aerosol_height = 1.2f;
-            static constexpr Vec rayleigh{.0058f, .0135f, .0331f};
+            static constexpr vec rayleigh{.0058f, .0135f, .0331f};
             // Broad visible-band Chappuis absorption, normalized to a 300 DU vertical column.
             // See the ozone spectrum/profile in Bruneton (2017), reference atmosphere.
-            static constexpr Vec ozone_absorption{.00195f, .00180f, .000085f};
+            static constexpr vec ozone_absorption{.00195f, .00180f, .000085f};
             float aerosol;
 
-            explicit Atmosphere(float turbidity) : aerosol((.04608f * turbidity - .04586f) / aerosol_height) {}
+            explicit atmosphere(float turbidity) : aerosol((.04608f * turbidity - .04586f) / aerosol_height) {}
 
             static float outward_column(float mu, float density, float scale)
             {
@@ -110,10 +110,10 @@ namespace agrb
                 return mu >= 0 ? outward : 2 * outward_column(0, std::exp(-tangent_altitude / scale), scale) - outward;
             }
 
-            static Vec transmit(Vec depth) { return {std::exp(-depth.x), std::exp(-depth.y), std::exp(-depth.z)}; }
+            static vec transmit(vec depth) { return {std::exp(-depth.x), std::exp(-depth.y), std::exp(-depth.z)}; }
 
             template <unsigned steps, bool include_sun = true, class Diffuse>
-            Vec integrate(float origin_h, float view_mu, float sun_mu, float cosine, const Diffuse &diffuse) const
+            vec integrate(float origin_h, float view_mu, float sun_mu, float cosine, const Diffuse &diffuse) const
             {
                 const float rayleigh_phase = (3 / (16 * pi)) * (1 + cosine * cosine);
                 constexpr float g = .76f;
@@ -125,7 +125,7 @@ namespace agrb
                 if (view_mu < 0 && ground_disc >= 0)
                     distance = origin_h * (2 * earth + origin_h) / (-projection + std::sqrt(ground_disc));
 
-                Vec sum{0}, view_depth{0};
+                vec sum{0}, view_depth{0};
                 for (unsigned i = 0; i < steps; ++i)
                 {
                     const float dt = distance * (2 * i + 1) / (steps * steps);
@@ -136,17 +136,17 @@ namespace agrb
                     const float dr = std::exp(-h / rayleigh_height), da = std::exp(-h / aerosol_height);
                     const float mu = (origin_r * sun_mu + t * cosine) / r;
                     const float tangent_h = h - r * mu * mu / (1 + std::sqrt(std::max(0.f, 1 - mu * mu)));
-                    const Vec scattering = rayleigh * dr + Vec{.9f * aerosol * da};
-                    const Vec depth_step =
-                        (rayleigh * dr + Vec{aerosol * da} + ozone_absorption * ozone_density(h)) * dt;
-                    const Vec to_eye = transmit(view_depth + depth_step * .5f);
+                    const vec scattering = rayleigh * dr + vec{.9f * aerosol * da};
+                    const vec depth_step =
+                        (rayleigh * dr + vec{aerosol * da} + ozone_absorption * ozone_density(h)) * dt;
+                    const vec to_eye = transmit(view_depth + depth_step * .5f);
                     if (include_sun && (mu >= 0 || tangent_h >= 0))
                     {
-                        const Vec to_sun = transmit(rayleigh * sunlight_column(mu, tangent_h, dr, rayleigh_height) +
-                                                    Vec{aerosol * sunlight_column(mu, tangent_h, da, aerosol_height)} +
+                        const vec to_sun = transmit(rayleigh * sunlight_column(mu, tangent_h, dr, rayleigh_height) +
+                                                    vec{aerosol * sunlight_column(mu, tangent_h, da, aerosol_height)} +
                                                     ozone_absorption * ozone_column(h, mu * r));
                         sum += to_eye * to_sun *
-                               (rayleigh * (dr * rayleigh_phase) + Vec{aerosol * .9f * da * mie_phase}) * dt;
+                               (rayleigh * (dr * rayleigh_phase) + vec{aerosol * .9f * da * mie_phase}) * dt;
                     }
                     sum += to_eye * scattering * diffuse(h, mu) * dt;
                     view_depth += depth_step;
@@ -157,20 +157,20 @@ namespace agrb
 
         // First-scatter mean radiance depends only on altitude and local solar elevation,
         // so all view rays (and future solar angles) can share the same small lookup table.
-        struct TwilightDiffuse
+        struct twilight_diffuse
         {
             static constexpr int heights = 11, angles = 25;
             static constexpr float lowest = -.40f, highest = .32f;
-            using Field = std::array<Vec, heights * angles>;
-            Field light{};
+            using radiance_field = std::array<vec, heights * angles>;
+            radiance_field light{};
 
-            explicit TwilightDiffuse(const Atmosphere &air)
+            explicit twilight_diffuse(const atmosphere &air)
             {
-                light = angular_average<true>(air, [](float, float) { return Vec{0}; });
+                light = angular_average<true>(air, [](float, float) { return vec{0}; });
                 // Successive scattering orders dominate once the sunlit atmosphere is hidden
                 // behind the terrestrial limb. Bound transport work at bake time; the final
                 // directional integration adds one more order at the camera.
-                Field total = light;
+                radiance_field total = light;
                 for (int order = 2; order <= 5; ++order)
                 {
                     light = angular_average<false>(air, *this);
@@ -180,16 +180,16 @@ namespace agrb
             }
 
             template <bool include_sun, class Diffuse>
-            static Field angular_average(const Atmosphere &air, const Diffuse &source)
+            static radiance_field angular_average(const atmosphere &air, const Diffuse &source)
             {
-                Field result{};
+                radiance_field result{};
                 constexpr float edges[]{-1.f, -.35f, -.09f, 0.f, .09f, .35f, 1.f};
                 for (int j = 0; j < angles; ++j)
                 {
                     const float mu = lowest + (highest - lowest) * j / (angles - 1);
                     for (int i = 0; i < heights; ++i)
                     {
-                        const float h = Atmosphere::top * float(i * i) / ((heights - 1) * (heights - 1));
+                        const float h = atmosphere::top * float(i * i) / ((heights - 1) * (heights - 1));
                         for (unsigned k = 1; k < std::size(edges); ++k)
                         {
                             const float v = .5f * (edges[k - 1] + edges[k]);
@@ -208,9 +208,9 @@ namespace agrb
                 return result;
             }
 
-            Vec operator()(float h, float mu) const
+            vec operator()(float h, float mu) const
             {
-                const float x = std::sqrt(std::clamp(h / Atmosphere::top, 0.f, 1.f)) * (heights - 1);
+                const float x = std::sqrt(std::clamp(h / atmosphere::top, 0.f, 1.f)) * (heights - 1);
                 const float y = std::clamp((mu - lowest) / (highest - lowest), 0.f, 1.f) * (angles - 1);
                 const int i = std::min(int(x), heights - 2), j = std::min(int(y), angles - 2);
                 const auto at = [&](int row) {
@@ -220,47 +220,47 @@ namespace agrb
             }
         };
 
-        struct LowSunSky
+        struct low_sun_sky
         {
-            Atmosphere air;
-            const Vec sun;
-            const TwilightDiffuse &diffuse;
+            atmosphere air;
+            const vec sun;
+            const twilight_diffuse &diffuse;
 
-            static const TwilightDiffuse &cached_diffuse(float turbidity, const Atmosphere &air)
+            static const twilight_diffuse &cached_diffuse(float turbidity, const atmosphere &air)
             {
-                struct Cache
+                struct cache
                 {
                     float turbidity;
-                    TwilightDiffuse diffuse;
+                    twilight_diffuse diffuse;
                 };
-                static thread_local Cache cache{turbidity, TwilightDiffuse(air)};
-                if (cache.turbidity != turbidity) cache = {turbidity, TwilightDiffuse(air)};
+                static thread_local struct cache cache{turbidity, twilight_diffuse(air)};
+                if (cache.turbidity != turbidity) cache = {turbidity, twilight_diffuse(air)};
                 return cache.diffuse;
             }
 
-            LowSunSky(float elevation, float turbidity)
+            low_sun_sky(float elevation, float turbidity)
                 : air(turbidity),
                   sun{0, std::sin(elevation), std::cos(elevation)},
                   diffuse(cached_diffuse(turbidity, air))
             {
             }
 
-            Vec operator()(Vec dir) const
+            vec operator()(vec dir) const
             {
                 const float cosine = std::clamp(amal::dot(dir, sun), -1.f, 1.f);
-                const Vec field = air.integrate<32>(0, dir.y, sun.y, cosine, diffuse);
-                return field * 127500.f + Vec{.000135f, .00021f, .0003f}; // clear-sky night airglow
+                const vec field = air.integrate<32>(0, dir.y, sun.y, cosine, diffuse);
+                return field * 127500.f + vec{.000135f, .00021f, .0003f}; // clear-sky night airglow
             }
         };
 
-        Vec direction(unsigned face, float x, float y, unsigned size)
+        vec direction(unsigned face, float x, float y, unsigned size)
         {
             const float s = (2 * x + 1.f) / size - 1, t = (2 * y + 1.f) / size - 1;
-            const Vec d[] = {{1, -t, -s}, {-1, -t, s}, {s, 1, t}, {s, -1, -t}, {s, -t, 1}, {-s, -t, -1}};
+            const vec d[] = {{1, -t, -s}, {-1, -t, s}, {s, 1, t}, {s, -1, -t}, {s, -t, 1}, {-s, -t, -1}};
             return amal::normalize(d[face]);
         }
 
-        std::uint32_t texel(Vec d, unsigned size = side)
+        std::uint32_t texel(vec d, unsigned size = side)
         {
             const float x = std::abs(d.x), y = std::abs(d.y), z = std::abs(d.z);
             unsigned face;
@@ -291,14 +291,14 @@ namespace agrb
         // it with ground at the apparent horizon. Resolve the steep optical-depth change
         // without marching 128x128 sky rays on every face.
         template <class Evaluate>
-        std::vector<Vec> visible_sky(const std::vector<Vec> &base, Vec ground, const Evaluate &evaluate)
+        std::vector<vec> visible_sky(const std::vector<vec> &base, vec ground, const Evaluate &evaluate)
         {
             constexpr int size = daylight_maps::specular_size, n = side, margin = 8;
-            std::vector<Vec> fine(6 * size * size);
+            std::vector<vec> fine(6 * size * size);
             for (int face = 0; face < 6; ++face)
             {
                 const bool lateral = face != 2 && face != 3;
-                std::array<Vec, (side + 2) * (side + 2)> padded;
+                std::array<vec, (side + 2) * (side + 2)> padded;
                 for (int y = -1; y <= n; ++y)
                     for (int x = -1; x <= n; ++x)
                         padded[(y + 1) * (n + 2) + x + 1] =
@@ -306,7 +306,7 @@ namespace agrb
                                                                     : texel(direction(face, float(x), float(y), n))];
                 for (int y = 0; y < size; ++y)
                 {
-                    Vec *row = fine.data() + (face * size + y) * size;
+                    vec *row = fine.data() + (face * size + y) * size;
                     if (face == 3 || (lateral && y >= size / 2))
                     {
                         std::fill(row, row + size, ground);
@@ -314,7 +314,7 @@ namespace agrb
                     }
                     if (face == 1)
                     {
-                        const Vec *opposite = &fine[y * size];
+                        const vec *opposite = &fine[y * size];
                         std::reverse_copy(opposite, opposite + size, row);
                         continue;
                     }
@@ -322,7 +322,7 @@ namespace agrb
                     const int j = int(std::floor(v));
                     const float fy = v - j;
                     const bool refine = lateral && y >= size / 2 - margin;
-                    std::array<Vec, side + 2> limb;
+                    std::array<vec, side + 2> limb;
                     if (refine)
                         for (int k = -1; k <= n; ++k)
                             limb[k + 1] = face >= 4 && k >= n / 2
@@ -336,7 +336,7 @@ namespace agrb
                         if (refine) row[x] = limb[i + 1] * (1 - fx) + limb[i + 2] * fx;
                         else
                         {
-                            const Vec *p = &padded[(j + 1) * (n + 2) + i + 1];
+                            const vec *p = &padded[(j + 1) * (n + 2) + i + 1];
                             row[x] =
                                 (p[0] * (1 - fx) + p[1] * fx) * (1 - fy) + (p[n + 2] * (1 - fx) + p[n + 3] * fx) * fy;
                         }
@@ -346,18 +346,18 @@ namespace agrb
             return fine;
         }
 
-        struct Tap
+        struct tap
         {
             std::uint32_t index;
             float weight;
         };
-        struct Filter
+        struct filter_kernel
         {
             unsigned samples;
-            std::vector<Tap> taps;
-            Filter(unsigned size, float roughness, bool diffuse, unsigned source_size=side, unsigned specular_samples=64)
+            std::vector<tap> taps;
+            filter_kernel(unsigned size, float roughness, bool diffuse, unsigned source_size=side, unsigned specular_samples=64)
             {
-                std::vector<Vec> directions;
+                std::vector<vec> directions;
                 std::vector<float> weights;
                 const unsigned count = diffuse ? 128 : specular_samples;
                 const float a2 = std::pow(roughness, 4.f);
@@ -382,28 +382,28 @@ namespace agrb
                     for (unsigned y = 0; y < size; ++y)
                         for (unsigned x = 0; x < size; ++x)
                         {
-                            const Vec n = direction(f, x, y, size);
-                            const Vec tangent =
-                                amal::normalize(amal::cross(std::abs(n.y) < .99f ? Vec{0, 1, 0} : Vec{1, 0, 0}, n));
-                            const Vec b = amal::cross(n, tangent);
+                            const vec n = direction(f, x, y, size);
+                            const vec tangent =
+                                amal::normalize(amal::cross(std::abs(n.y) < .99f ? vec{0, 1, 0} : vec{1, 0, 0}, n));
+                            const vec b = amal::cross(n, tangent);
                             for (unsigned j = 0; j < samples; ++j)
                             {
-                                const Vec p = directions[j];
+                                const vec p = directions[j];
                                 taps.push_back({texel(tangent * p.x + b * p.y + n * p.z, source_size), weights[j] / total});
                             }
                         }
             }
         };
-        void append(std::vector<std::uint16_t> &dst, Vec value)
+        void append(std::vector<std::uint16_t> &dst, vec value)
         {
             for (float c : {value.x, value.y, value.z, 1.f})
                 dst.push_back(amal::half{std::clamp(c, 0.f, 65504.f)}.data);
         }
-        void filter(std::vector<std::uint16_t> &dst, const Filter &kernel, const std::vector<Vec> &base)
+        void filter(std::vector<std::uint16_t> &dst, const filter_kernel &kernel, const std::vector<vec> &base)
         {
             for (size_t i = 0; i < kernel.taps.size(); i += kernel.samples)
             {
-                Vec sum{0};
+                vec sum{0};
                 for (unsigned j = 0; j < kernel.samples; ++j)
                 {
                     const auto &tap = kernel.taps[i + j];
@@ -424,8 +424,8 @@ namespace agrb
         auto transmittance = [&](float wavelength) {
             return std::exp(-mass * (.008735f * std::pow(wavelength, -4.08f) + beta * std::pow(wavelength, -1.3f)));
         };
-        const Vec rgb{transmittance(.65f), transmittance(.55f), transmittance(.45f)};
-        const float luminance = amal::dot(rgb, Vec{.2126f, .7152f, .0722f});
+        const vec rgb{transmittance(.65f), transmittance(.55f), transmittance(.45f)};
+        const float luminance = amal::dot(rgb, vec{.2126f, .7152f, .0722f});
         return {{horizontal * std::sin(azimuth), y, horizontal * std::cos(azimuth)},
                 rgb / std::max(luminance, 1.e-20f),
                 127500.f * luminance};
@@ -486,16 +486,16 @@ namespace agrb
         return bodies;
     }
 
-    Vec daylight_temperature_color(float kelvin)
+    vec daylight_temperature_color(float kelvin)
     {
         // Blackbody spectrum integrated against the CIE 1931 2-degree observer, 400�700 nm at 20 nm steps.
-        static constexpr Vec observer[] = {
+        static constexpr vec observer[] = {
             {.01431f,.000396f,.06785f},{.13438f,.004f,.6456f},{.34828f,.023f,1.74706f},
             {.2908f,.06f,1.6692f},{.09564f,.13902f,.81295f},{.0049f,.323f,.272f},
             {.06327f,.71f,.07825f},{.2904f,.954f,.0203f},{.5945f,.995f,.0039f},
             {.9163f,.87f,.00165f},{1.0622f,.631f,.0008f},{.85445f,.381f,.00019f},
             {.4479f,.175f,.00002f},{.1649f,.061f,0},{.04677f,.017f,0},{.01136f,.004102f,0}};
-        Vec xyz{0};
+        vec xyz{0};
         for (unsigned i = 0; i < std::size(observer); ++i)
         {
             const double wavelength = .4 + .02 * i;
@@ -503,30 +503,30 @@ namespace agrb
                 std::expm1(14387.77 / (wavelength * std::clamp(kelvin, 1000.f, 40000.f))));
             xyz += observer[i] * float(power);
         }
-        const Vec rgb{std::max(0.f, 3.24045f * xyz.x - 1.53714f * xyz.y - .49853f * xyz.z),
+        const vec rgb{std::max(0.f, 3.24045f * xyz.x - 1.53714f * xyz.y - .49853f * xyz.z),
             std::max(0.f, -.96927f * xyz.x + 1.87601f * xyz.y + .04156f * xyz.z),
             std::max(0.f, .05564f * xyz.x - .20403f * xyz.y + 1.05723f * xyz.z)};
-        return rgb / amal::dot(rgb, Vec{.2126f,.7152f,.0722f});
+        return rgb / amal::dot(rgb, vec{.2126f,.7152f,.0722f});
     }
 
     daylight_maps bake_daylight(float elevation, float turbidity)
     {
         elevation = std::clamp(elevation, -pi / 2, pi / 2);
         turbidity = std::clamp(turbidity, 2.f, 10.f);
-        const Sky sky(std::max(0.f, elevation), turbidity);
+        const struct sky sky(std::max(0.f, elevation), turbidity);
         float day = std::clamp((elevation * (180 / pi) - 4.f) / 8.f, 0.f, 1.f);
         day = day * day * (3 - 2 * day);
-        std::optional<LowSunSky> near_horizon;
+        std::optional<low_sun_sky> near_horizon;
         if (day < 1) near_horizon.emplace(elevation, turbidity);
         const auto sun = evaluate_daylight_sun(elevation, 0, turbidity);
-        std::vector<Vec> base(6 * side * side);
-        Vec ground{0};
+        std::vector<vec> base(6 * side * side);
+        vec ground{0};
         float weight = 0;
         for (unsigned f = 0; f < 6; ++f)
             for (unsigned y = 0; y < side; ++y)
                 for (unsigned x = 0; x < side; ++x)
                 {
-                    const Vec d = direction(f, x, y, side);
+                    const vec d = direction(f, x, y, side);
                     if (d.y <= 0) continue;
                     const float major = std::max({std::abs(d.x), std::abs(d.y), std::abs(d.z)});
                     const float w = d.y * major * major * major; // Relative solid angle times projected cosine.
@@ -552,23 +552,23 @@ namespace agrb
                     if (direction(f, x, y, side).y < 0) value = ground;
                 }
         constexpr unsigned visible = daylight_maps::specular_size;
-        const auto fine = visible_sky(base, ground, [&](Vec d) {
-            Vec value{0};
+        const auto fine = visible_sky(base, ground, [&](vec d) {
+            vec value{0};
             if (near_horizon) value = (*near_horizon)(d) * (1 - day);
             if (day > 0) value += sky(d) * day;
             return value;
         });
         maps.specular.reserve(4 * 6 * visible * visible * 4 / 3);
         for (auto v : fine) append(maps.specular, v);
-        static const Filter narrow_lobe(visible / 2, 1.f / (daylight_maps::levels - 1), false, visible, 24);
+        static const filter_kernel narrow_lobe(visible / 2, 1.f / (daylight_maps::levels - 1), false, visible, 24);
         filter(maps.specular, narrow_lobe, fine);
         static const auto kernels = [] {
-            std::vector<Filter> result;
+            std::vector<filter_kernel> result;
             for (unsigned i = 2; i < daylight_maps::levels; ++i)
                 result.emplace_back(daylight_maps::specular_size >> i, float(i) / (daylight_maps::levels - 1), false);
             return result;
         }();
-        static const Filter irradiance(daylight_maps::diffuse_size, 1, true);
+        static const filter_kernel irradiance(daylight_maps::diffuse_size, 1, true);
         for (const auto &kernel : kernels) filter(maps.specular, kernel, base);
         filter(maps.diffuse, irradiance, base);
         return maps;

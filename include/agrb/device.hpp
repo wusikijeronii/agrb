@@ -1,4 +1,6 @@
 #pragma once
+#include <acul/optional.hpp>
+#include <acul/utility.hpp>
 #include <acul/hash/hashset.hpp>
 #include <acul/set.hpp>
 #if defined(__clang__)
@@ -125,7 +127,7 @@ namespace agrb
 
     struct queue_family_info
     {
-        std::optional<u32> family_id;
+        acul::optional<u32> family_id;
         vk::Queue vk_queue;
         command_pool pool;
     };
@@ -316,7 +318,7 @@ namespace agrb
             return *this;
         }
 
-        device_create_ctx &set_device_extensions_optional(std::initializer_list<const char *> extensions)
+        device_create_ctx &set_device_extensions_optional(acul::initializer_list<const char *> extensions)
         {
             device_extensions_optional.clear();
             device_extensions_optional.reserve(extensions.size());

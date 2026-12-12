@@ -1,7 +1,9 @@
+#include <acul/algorithm.hpp>
+#include <acul/math/common.hpp>
+#include <acul/math/exponential.hpp>
 #include <agrb/texture.hpp>
 #include <agrb/utils/buffer.hpp>
 #include <agrb/utils/image.hpp>
-#include <cmath>
 
 namespace agrb
 {
@@ -55,8 +57,8 @@ namespace agrb
                 vk::ImageBlit blit{};
                 blit.setSrcOffsets(
                         {vk::Offset3D{0, 0, 0}, vk::Offset3D{int(mip_extent.width), int(mip_extent.height), 1}})
-                    .setDstOffsets({vk::Offset3D{0, 0, 0}, vk::Offset3D{int(std::max(mip_extent.width / 2u, 1u)),
-                                                                        int(std::max(mip_extent.height / 2u, 1u)), 1}})
+                    .setDstOffsets({vk::Offset3D{0, 0, 0}, vk::Offset3D{int(acul::max(mip_extent.width / 2u, 1u)),
+                                                                        int(acul::max(mip_extent.height / 2u, 1u)), 1}})
                     .setSrcSubresource({vk::ImageAspectFlagBits::eColor, i - 1, layer, 1})
                     .setDstSubresource({vk::ImageAspectFlagBits::eColor, i, layer, 1});
 
@@ -75,8 +77,8 @@ namespace agrb
                                                 vk::PipelineStageFlagBits::eFragmentShader, {}, 0, nullptr, 0, nullptr,
                                                 1, &barrier, exec.loader);
 
-            mip_extent.width = std::max(mip_extent.width / 2u, 1u);
-            mip_extent.height = std::max(mip_extent.height / 2u, 1u);
+            mip_extent.width = acul::max(mip_extent.width / 2u, 1u);
+            mip_extent.height = acul::max(mip_extent.height / 2u, 1u);
         }
 
         // Last mip level -> SHADER_READ
@@ -93,8 +95,8 @@ namespace agrb
 
     inline u32 calc_mipmap_levels(const vk::Extent3D &extent)
     {
-        const u32 max_dim = std::max({extent.width, extent.height, extent.depth});
-        return static_cast<u32>(std::floor(std::log2(max_dim))) + 1;
+        const u32 max_dim = acul::max({extent.width, extent.height, extent.depth});
+        return static_cast<u32>(acul::math::floor(acul::math::log2(max_dim))) + 1;
     }
 
     bool create_sampler(texture &texture, device &device)
@@ -142,8 +144,7 @@ namespace agrb
             copy_buffer_to_image(exec, staging.vk_buffer, texture.image, texture.array_layers, texture.image_extent);
         };
         upload_info.on_upload = [&](single_time_exec &exec, bool) {
-            if (texture.mip_levels > 1)
-                generate_texture_mipmaps(exec, texture);
+            if (texture.mip_levels > 1) generate_texture_mipmaps(exec, texture);
             else
                 transition_image_layout(exec, texture.image, vk::ImageLayout::eTransferDstOptimal,
                                         vk::ImageLayout::eShaderReadOnlyOptimal, texture.mip_levels, texture.array_layers);

@@ -1,6 +1,6 @@
-﻿# App3D Graphics Rendering Backend
+﻿# Application Graphics and Rendering Base
 
-**Agrb** is a lightweight Vulkan-oriented rendering backend for the App3D ecosystem.  
+**Agrb** is a lightweight Vulkan-oriented rendering backend for graphics applications.
 It is not a full abstraction layer, but rather a collection of utilities, helpers, and patterns that simplify common Vulkan tasks and make low-level GPU resource management more ergonomic.
 
 ## Building
@@ -12,8 +12,8 @@ These are system libraries that must be available at build time:
 ### Bundled submodules
 The following dependencies are included as git submodules and must be checked out when cloning:
 
-- [acbt](https://repos.wusikijeronii.me/app3d/acbt)
-- [acul](https://repos.wusikijeronii.me/app3d/acul)
+- [acbt](https://repos.wusikijeronii.me/acbt)
+- [acul](https://repos.wusikijeronii.me/acul)
 - [vma](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator)
 
 ### Supported compilers:

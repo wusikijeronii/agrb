@@ -1,5 +1,7 @@
 #pragma once
 
+#include <acul/memory/shared_ptr.hpp>
+#include <acul/type_traits.hpp>
 #include <acul/functional/unique_function.hpp>
 #include <acul/hash/hashset.hpp>
 #include <acul/io/path.hpp>
@@ -88,7 +90,7 @@ namespace agrb
     {
     };
 
-    struct shader_block final : umbf::Block
+    struct shader_block final : umbf::block
     {
         u64 id;
         acul::vector<char> code;
@@ -172,7 +174,7 @@ namespace agrb
 
     private:
         acul::hashmap<u64, shader_module> _shaders;
-        acul::hashmap<acul::string, acul::shared_ptr<umbf::ReadDescriptor>> _libraries;
+        acul::hashmap<acul::string, acul::shared_ptr<umbf::read_descriptor>> _libraries;
     };
 
     template <typename T>
@@ -248,7 +250,7 @@ namespace agrb
             auto it = artifacts.begin();
             for (size_t i = 0; i < size; i++, ++it)
             {
-                if constexpr (std::is_same<T, vk::GraphicsPipelineCreateInfo>::value)
+                if constexpr (acul::is_same<T, vk::GraphicsPipelineCreateInfo>::value)
                 {
                     if (!it->create_info.stageCount || !it->create_info.pStages) return false;
                 }
@@ -257,7 +259,7 @@ namespace agrb
             }
 
             vk::Result res;
-            if constexpr (std::is_same<T, vk::GraphicsPipelineCreateInfo>::value)
+            if constexpr (acul::is_same<T, vk::GraphicsPipelineCreateInfo>::value)
                 res = device.vk_device.createGraphicsPipelines(cache, static_cast<u32>(size), create_infos.data(), nullptr, pipelines.data(),
                                                                device.loader);
             else
@@ -312,6 +314,6 @@ namespace agrb
 
     namespace streams
     {
-        extern AGRB_EXPORT const umbf::registry::BlockStream shader;
+        extern AGRB_EXPORT const umbf::registry::block_stream shader;
     } // namespace streams
 } // namespace agrb

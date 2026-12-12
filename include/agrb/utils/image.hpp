@@ -4,6 +4,7 @@
  *  Helper device functions
  *****************************************************/
 
+#include <acul/algorithm.hpp>
 #include <acul/functional/unique_function.hpp>
 #include <acul/pair.hpp>
 #include "exec.hpp"
@@ -102,11 +103,11 @@ namespace agrb
      */
     inline vk::Rect2D clamp_rect_to_extent(vk::Rect2D r, vk::Extent2D e)
     {
-        i32 x0 = std::max(0, r.offset.x);
-        i32 y0 = std::max(0, r.offset.y);
+        i32 x0 = acul::max(0, r.offset.x);
+        i32 y0 = acul::max(0, r.offset.y);
 
-        i32 x1 = std::min<i32>((i32)e.width, r.offset.x + (i32)r.extent.width);
-        i32 y1 = std::min<i32>((i32)e.height, r.offset.y + (i32)r.extent.height);
+        i32 x1 = acul::min<i32>((i32)e.width, r.offset.x + (i32)r.extent.width);
+        i32 y1 = acul::min<i32>((i32)e.height, r.offset.y + (i32)r.extent.height);
 
         u32 w = (x1 > x0) ? (u32)(x1 - x0) : 0u;
         u32 h = (y1 > y0) ? (u32)(y1 - y0) : 0u;

@@ -1,12 +1,15 @@
 #pragma once
 
+#include <acul/iterator.hpp>
+#include <acul/type_traits.hpp>
+#include <acul/algorithm.hpp>
+#include <acul/utility.hpp>
 #include <acul/enum.hpp>
-#include <iterator>
 #include "utils/buffer.hpp"
 
 namespace agrb
 {
-    struct vector_result_flag_bits
+    struct vector_result_flags_scope
     {
         enum enum_type : u8
         {
@@ -14,9 +17,8 @@ namespace agrb
             success = 0x1,
             buffer_reallocated = 0x2
         };
-        using flag_bitmask = std::true_type;
     };
-    using vector_result_flags = acul::flags<vector_result_flag_bits>;
+    ACUL_ENUM_FLAGS(vector_result_flags);
 
     template <typename T>
     class vector
@@ -31,8 +33,8 @@ namespace agrb
 
         using iterator = pointer;
         using const_iterator = const_pointer;
-        using reverse_iterator = std::reverse_iterator<iterator>;
-        using const_reverse_iterator = std::reverse_iterator<const_iterator>;
+        using reverse_iterator = acul::reverse_iterator<iterator>;
+        using const_reverse_iterator = acul::reverse_iterator<const_iterator>;
 
         vector() = default;
 
@@ -43,22 +45,22 @@ namespace agrb
 
         vector(device &dev, const managed_buffer &buf, const_reference value) : _device(&dev), _data(buf)
         {
-            _size = std::max(buf.instance_count, 1U);
+            _size = acul::max(buf.instance_count, 1U);
             _data.instance_count = _size;
             construct();
             fill(value);
         }
 
-        template <typename InputIt, std::enable_if_t<acul::is_input_iterator<InputIt>::value, int> = 0>
+        template <typename InputIt, acul::enable_if_t<acul::is_input_iterator<InputIt>::value, int> = 0>
         vector(InputIt first, InputIt last, device &dev, const managed_buffer &buf) : _device(&dev), _data(buf)
         {
             for (; first != last; ++first) push_back(*first);
         }
 
-        template <typename ForwardIt, std::enable_if_t<acul::is_forward_iterator_based<ForwardIt>::value, int> = 0>
+        template <typename ForwardIt, acul::enable_if_t<acul::is_forward_iterator_based<ForwardIt>::value, int> = 0>
         vector(ForwardIt first, ForwardIt last, device &dev, const managed_buffer &buf) : _device(&dev), _data(buf)
         {
-            _size = std::distance(first, last);
+            _size = acul::distance(first, last);
             _data.instance_count = static_cast<u32>(_size);
             construct();
 
@@ -69,7 +71,7 @@ namespace agrb
             acul::release(tmp);
         }
 
-        vector(std::initializer_list<value_type> ilist, device &dev, const managed_buffer &buf)
+        vector(acul::initializer_list<value_type> ilist, device &dev, const managed_buffer &buf)
             : _device(&dev), _data(buf), _size(ilist.size())
         {
             _data.instance_count = static_cast<u32>(_size);
@@ -99,10 +101,10 @@ namespace agrb
 
         vector_result_flags reserve(size_type new_capacity)
         {
-            if (new_capacity <= capacity()) return vector_result_flag_bits::success;
+            if (new_capacity <= capacity()) return vector_result_flags::success;
             _data.instance_count = new_capacity;
-            if (!reallocate(false)) return vector_result_flag_bits::none;
-            return vector_result_flag_bits::success | vector_result_flag_bits::buffer_reallocated;
+            if (!reallocate(false)) return vector_result_flags::none;
+            return vector_result_flags::success | vector_result_flags::buffer_reallocated;
         }
 
         vector_result_flags resize(size_type new_size)
@@ -110,21 +112,21 @@ namespace agrb
             if (new_size > capacity())
             {
                 _data.instance_count = new_size;
-                if (!reallocate(false)) return vector_result_flag_bits::none;
+                if (!reallocate(false)) return vector_result_flags::none;
                 _size = new_size;
-                return vector_result_flag_bits::success | vector_result_flag_bits::buffer_reallocated;
+                return vector_result_flags::success | vector_result_flags::buffer_reallocated;
             }
             _size = new_size;
-            return vector_result_flag_bits::success;
+            return vector_result_flags::success;
         }
 
         vector_result_flags push_back(const_reference value)
         {
-            vector_result_flags result = vector_result_flag_bits::success;
+            vector_result_flags result = vector_result_flags::success;
             if (_size >= capacity())
             {
-                if (!reallocate(_size + 1)) return vector_result_flag_bits::none;
-                result |= vector_result_flag_bits::buffer_reallocated;
+                if (!reallocate(_size + 1)) return vector_result_flags::none;
+                result |= vector_result_flags::buffer_reallocated;
             }
             write_to_buffer(_data, (void *)&value, sizeof(value_type), _size * _data.alignment_size);
             ++_size;
@@ -133,14 +135,14 @@ namespace agrb
 
         void pop_back()
         {
-            assert(_size > 0);
+            ACUL_ASSERT(_size > 0);
             --_size;
         }
 
         template <typename... Args>
         vector_result_flags emplace_back(Args &&...args)
         {
-            value_type val(std::forward<Args>(args)...);
+            value_type val(acul::forward<Args>(args)...);
             return push_back(val);
         }
 
@@ -156,13 +158,13 @@ namespace agrb
 
         reference operator[](size_type index)
         {
-            assert(index < _size);
+            ACUL_ASSERT(index < _size);
             return *(pointer)((char *)_data.mapped + index * _data.alignment_size);
         }
 
         const_reference operator[](size_type index) const
         {
-            assert(index < _size);
+            ACUL_ASSERT(index < _size);
             return *(const_pointer)((const char *)_data.mapped + index * _data.alignment_size);
         }
 
@@ -240,7 +242,7 @@ namespace agrb
         iterator erase(iterator pos)
         {
             if (!_data.mapped || pos >= end()) return end();
-            size_type index = std::distance(begin(), pos);
+            size_type index = acul::distance(begin(), pos);
             if (index >= _size) return end();
 
             pointer src = begin() + index + 1;
@@ -257,8 +259,8 @@ namespace agrb
         {
             if (!_data.mapped || first >= last || first >= end()) return end();
 
-            size_type index_first = std::distance(begin(), first);
-            size_type index_last = std::distance(begin(), last);
+            size_type index_first = acul::distance(begin(), first);
+            size_type index_last = acul::distance(begin(), last);
 
             if (index_first >= _size || index_last > _size) return end();
 
@@ -274,7 +276,7 @@ namespace agrb
 
         iterator insert(iterator pos, const_reference value)
         {
-            size_type index = std::distance(begin(), pos);
+            size_type index = acul::distance(begin(), pos);
             if (index > _size) return end();
 
             if (_size + 1 > capacity() && !reserve(_size + 1)) return end();
@@ -297,8 +299,8 @@ namespace agrb
         template <typename InputIt>
         void insert(iterator pos, InputIt first, InputIt last)
         {
-            size_type index = std::distance(begin(), pos);
-            size_type count = std::distance(first, last);
+            size_type index = acul::distance(begin(), pos);
+            size_type count = acul::distance(first, last);
             if (count == 0) return;
 
             if (_size + count > capacity() && !reserve(_size + count)) return;
@@ -322,10 +324,10 @@ namespace agrb
             _size += count;
         }
 
-        template <typename InputIt, std::enable_if_t<acul::is_input_iterator<InputIt>::value, int> = 0>
+        template <typename InputIt, acul::enable_if_t<acul::is_input_iterator<InputIt>::value, int> = 0>
         void assign(InputIt first, InputIt last)
         {
-            size_type new_size = std::distance(first, last);
+            size_type new_size = acul::distance(first, last);
             if (new_size > capacity() && !reserve(new_size)) return;
 
             pointer tmp = acul::alloc_n<value_type>(new_size);
@@ -337,7 +339,7 @@ namespace agrb
             _size = new_size;
         }
 
-        void assign(std::initializer_list<value_type> ilist) { assign(ilist.begin(), ilist.end()); }
+        void assign(acul::initializer_list<value_type> ilist) { assign(ilist.begin(), ilist.end()); }
 
         void assign(size_type count, const_reference value)
         {
@@ -353,10 +355,10 @@ namespace agrb
 
         vector_result_flags defragment()
         {
-            assert(is_inited());
+            ACUL_ASSERT(is_inited());
             _data.instance_count = acul::get_growth_size_aligned(static_cast<u32>(_size));
-            if (!reallocate(false)) return vector_result_flag_bits::none;
-            return vector_result_flag_bits::success | vector_result_flag_bits::buffer_reallocated;
+            if (!reallocate(false)) return vector_result_flags::none;
+            return vector_result_flags::success | vector_result_flags::buffer_reallocated;
         }
 
     private:
@@ -396,7 +398,7 @@ namespace agrb
 
         bool reallocate(bool adjust_capacity = true)
         {
-            assert(_device);
+            ACUL_ASSERT(_device);
             if (adjust_capacity)
                 _data.instance_count = acul::get_growth_size(_data.instance_count, _data.instance_count + 1);
             managed_buffer new_buffer = _data;
@@ -424,7 +426,7 @@ namespace agrb
                                               acul::unique_function<bool(void *, vk::DeviceSize)> &callback)
     {
         callback = [&vector](void *data, vk::DeviceSize request_size) {
-            assert(data && request_size % sizeof(T) == 0);
+            ACUL_ASSERT(data && request_size % sizeof(T) == 0);
             const auto request_count = static_cast<size_t>(request_size / sizeof(T));
 
             if (request_count > 0 && vector.capacity() > request_count * 8)

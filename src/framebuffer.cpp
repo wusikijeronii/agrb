@@ -1,3 +1,5 @@
+#include <acul/limits.hpp>
+#include <acul/algorithm.hpp>
 #include <agrb/framebuffer.hpp>
 
 namespace agrb
@@ -5,7 +7,7 @@ namespace agrb
     static inline vk::SurfaceFormatKHR
     choose_swapchain_surface_format(const std::vector<vk::SurfaceFormatKHR> &available_formats)
     {
-        auto it = std::find_if(available_formats.begin(), available_formats.end(),
+        auto it = acul::find_if(available_formats.begin(), available_formats.end(),
                                [](const vk::SurfaceFormatKHR &available_format) {
                                    return available_format.format == vk::Format::eB8G8R8A8Srgb &&
                                           available_format.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear;
@@ -25,23 +27,23 @@ namespace agrb
     static inline vk::Extent2D choose_swapchain_extent(const vk::SurfaceCapabilitiesKHR &capabilities,
                                                        vk::Extent2D extent)
     {
-        if (capabilities.currentExtent.width != std::numeric_limits<u32>::max())
+        if (capabilities.currentExtent.width != acul::numeric_limits<u32>::max())
         {
             if (capabilities.currentExtent.width > 0 && capabilities.currentExtent.height > 0)
                 return capabilities.currentExtent;
         }
 
         vk::Extent2D actual_extent = extent;
-        actual_extent.width = std::max(1u, actual_extent.width);
-        actual_extent.height = std::max(1u, actual_extent.height);
-        actual_extent.width = std::max(capabilities.minImageExtent.width,
-                                       std::min(capabilities.maxImageExtent.width, actual_extent.width));
-        actual_extent.height = std::max(capabilities.minImageExtent.height,
-                                        std::min(capabilities.maxImageExtent.height, actual_extent.height));
+        actual_extent.width = acul::max(1u, actual_extent.width);
+        actual_extent.height = acul::max(1u, actual_extent.height);
+        actual_extent.width = acul::max(capabilities.minImageExtent.width,
+                                       acul::min(capabilities.maxImageExtent.width, actual_extent.width));
+        actual_extent.height = acul::max(capabilities.minImageExtent.height,
+                                        acul::min(capabilities.maxImageExtent.height, actual_extent.height));
         if (actual_extent.width == 0 || actual_extent.height == 0)
         {
-            actual_extent.width = std::max(1u, actual_extent.width);
-            actual_extent.height = std::max(1u, actual_extent.height);
+            actual_extent.width = acul::max(1u, actual_extent.width);
+            actual_extent.height = acul::max(1u, actual_extent.height);
         }
         return actual_extent;
     }
@@ -50,12 +52,12 @@ namespace agrb
                                                               vk::Extent2D extent)
     {
         vk::Extent2D actual_extent = extent;
-        actual_extent.width = std::max(1u, actual_extent.width);
-        actual_extent.height = std::max(1u, actual_extent.height);
-        actual_extent.width = std::max(capabilities.minScaledImageExtent.width,
-                                       std::min(capabilities.maxScaledImageExtent.width, actual_extent.width));
-        actual_extent.height = std::max(capabilities.minScaledImageExtent.height,
-                                        std::min(capabilities.maxScaledImageExtent.height, actual_extent.height));
+        actual_extent.width = acul::max(1u, actual_extent.width);
+        actual_extent.height = acul::max(1u, actual_extent.height);
+        actual_extent.width = acul::max(capabilities.minScaledImageExtent.width,
+                                       acul::min(capabilities.maxScaledImageExtent.width, actual_extent.width));
+        actual_extent.height = acul::max(capabilities.minScaledImageExtent.height,
+                                        acul::min(capabilities.maxScaledImageExtent.height, actual_extent.height));
         return actual_extent;
     }
 
@@ -183,7 +185,7 @@ namespace agrb
 
     bool create_fb_handles(framebuffer *fb, device &dev)
     {
-        assert(fb->attachments);
+        ACUL_ASSERT(fb->attachments);
         auto &fb_attachments = *fb->attachments;
         for (u32 i = 0; i < fb_attachments.image_count; ++i)
         {

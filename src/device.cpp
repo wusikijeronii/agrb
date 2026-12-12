@@ -1,3 +1,5 @@
+#include <acul/optional.hpp>
+#include <acul/algorithm.hpp>
 #include <agrb/device.hpp>
 
 #define DEVICE_QUEUE_GRAPHICS 0
@@ -40,16 +42,16 @@ namespace agrb
         void create_instance(const acul::string &app_name, u32 version);
         void pick_physical_device();
         bool is_device_suitable(vk::PhysicalDevice device, const acul::hashset<acul::string> &extensions,
-                                std::optional<u32> *family_indices);
+                                acul::optional<u32> *family_indices);
         bool validate_physical_device(vk::PhysicalDevice device, acul::hashset<acul::string> &ext,
-                                      std::optional<u32> *indices);
+                                      acul::optional<u32> *indices);
         void create_logical_device();
         void create_allocator();
         acul::vector<bool> query_optional_features(vk::PhysicalDevice device);
 #ifndef NDEBUG
         void setup_debug_messenger();
 #endif
-        void find_queue_families(std::optional<u32> *dst, vk::PhysicalDevice device);
+        void find_queue_families(acul::optional<u32> *dst, vk::PhysicalDevice device);
         void allocate_cmd_buf_pool(const vk::CommandPoolCreateInfo &createInfo, command_pool &dst, size_t primary,
                                    size_t secondary);
         void allocate_command_pools();
@@ -65,7 +67,7 @@ namespace agrb
         for (const char *extension : ctx->instance_extensions_optional)
         {
             if (ext.find(extension) == ext.end()) continue;
-            if (std::find(dst.begin(), dst.end(), extension) != dst.end()) continue;
+            if (acul::find(dst.begin(), dst.end(), extension) != dst.end()) continue;
             dst.push_back(extension);
             if (ctx->runtime_data) ctx->runtime_data->mark_opt_instance_extension_supported(extension);
         }
@@ -74,7 +76,7 @@ namespace agrb
     void init_device(const acul::string &app_name, u32 version, device &device, device_create_ctx *create_ctx)
     {
         if (!create_ctx) throw acul::runtime_error("Failed to get create context");
-        assert(create_ctx->runtime_data);
+        ACUL_ASSERT(create_ctx->runtime_data);
         device.rd = create_ctx->runtime_data;
         device_initializer init{device, create_ctx};
         init.init(app_name, version);
@@ -137,8 +139,8 @@ namespace agrb
                                          vk::DispatchLoaderDynamic &loader)
     {
         auto available_layers = vk::enumerateInstanceLayerProperties(loader);
-        return std::all_of(validation_layers.begin(), validation_layers.end(), [&](const char *layer_name) {
-            return std::any_of(available_layers.begin(), available_layers.end(),
+        return acul::all_of(validation_layers.begin(), validation_layers.end(), [&](const char *layer_name) {
+            return acul::any_of(available_layers.begin(), available_layers.end(),
                                [&](const VkLayerProperties &layerProperties) {
                                    return strncmp(layer_name, layerProperties.layerName, 255) == 0;
                                });
@@ -266,7 +268,7 @@ namespace agrb
         acul::hashset<acul::string> extensions;
         auto &queues = runtime_data.queues;
         auto devices = instance.enumeratePhysicalDevices(loader);
-        std::optional<u32> indices[DEVICE_QUEUE_COUNT];
+        acul::optional<u32> indices[DEVICE_QUEUE_COUNT];
         if (create_ctx->ph_selector)
         {
             auto *device = create_ctx->ph_selector->request(devices);
@@ -325,16 +327,16 @@ namespace agrb
         using_extensitions.insert(using_extensitions.end(), create_ctx->device_extensions.begin(),
                                   create_ctx->device_extensions.end());
         using_extensitions.insert(using_extensitions.end(), extensions_optional.begin(), extensions_optional.end());
-        assert(queues.graphics.family_id.has_value() && queues.compute.family_id.has_value());
+        ACUL_ASSERT(queues.graphics.family_id.has_value() && queues.compute.family_id.has_value());
     }
 
-    inline bool is_family_indices_complete(std::optional<u32> *dst, bool check_present)
+    inline bool is_family_indices_complete(acul::optional<u32> *dst, bool check_present)
     {
         bool ret = dst[DEVICE_QUEUE_GRAPHICS].has_value() && dst[DEVICE_QUEUE_COMPUTE].has_value();
         return check_present ? ret && dst[DEVICE_QUEUE_PRESENT].has_value() : ret;
     }
 
-    void device_initializer::find_queue_families(std::optional<u32> *dst, vk::PhysicalDevice device)
+    void device_initializer::find_queue_families(acul::optional<u32> *dst, vk::PhysicalDevice device)
     {
         auto queueFamilies = device.getQueueFamilyProperties(loader);
 
@@ -352,7 +354,7 @@ namespace agrb
 
     bool device_initializer::is_device_suitable(vk::PhysicalDevice device,
                                                 const acul::hashset<acul::string> &extensions,
-                                                std::optional<u32> *family_indices)
+                                                acul::optional<u32> *family_indices)
     {
         bool ret = check_device_extension_support(extensions, create_ctx) &&
                    is_family_indices_complete(family_indices, create_ctx->present_ctx != nullptr);
@@ -364,7 +366,7 @@ namespace agrb
     }
 
     bool device_initializer::validate_physical_device(vk::PhysicalDevice device, acul::hashset<acul::string> &ext,
-                                                      std::optional<u32> *indices)
+                                                      acul::optional<u32> *indices)
     {
         auto available_extensions = device.enumerateDeviceExtensionProperties(nullptr, loader);
         ext.clear();
@@ -389,7 +391,7 @@ namespace agrb
     {
         acul::vector<vk::DeviceQueueCreateInfo> queue_create_infos;
         auto &queues = runtime_data.queues;
-        assert(queues.graphics.family_id.has_value() && queues.compute.family_id.has_value());
+        ACUL_ASSERT(queues.graphics.family_id.has_value() && queues.compute.family_id.has_value());
         acul::set<u32> unique_queue_families = {queues.graphics.family_id.value(), queues.compute.family_id.value()};
         if (create_ctx->present_ctx) unique_queue_families.insert(queues.present.family_id.value());
         f32 queue_priority = 1.0f;

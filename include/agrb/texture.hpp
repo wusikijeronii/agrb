@@ -1,5 +1,6 @@
 #pragma once
 
+#include <acul/utility.hpp>
 #include "utils/exec.hpp"
 #include <span>
 
@@ -21,16 +22,16 @@ namespace agrb
 
     inline void swap(texture &a, texture &b)
     {
-        std::swap(a.image, b.image);
-        std::swap(a.image_view, b.image_view);
-        std::swap(a.sampler, b.sampler);
-        std::swap(a.allocation, b.allocation);
-        std::swap(a.mip_levels, b.mip_levels);
-        std::swap(a.format, b.format);
-        std::swap(a.array_layers, b.array_layers);
-        std::swap(a.mutable_format, b.mutable_format);
-        std::swap(a.size, b.size);
-        std::swap(a.image_extent, b.image_extent);
+        acul::swap(a.image, b.image);
+        acul::swap(a.image_view, b.image_view);
+        acul::swap(a.sampler, b.sampler);
+        acul::swap(a.allocation, b.allocation);
+        acul::swap(a.mip_levels, b.mip_levels);
+        acul::swap(a.format, b.format);
+        acul::swap(a.array_layers, b.array_layers);
+        acul::swap(a.mutable_format, b.mutable_format);
+        acul::swap(a.size, b.size);
+        acul::swap(a.image_extent, b.image_extent);
     }
 
     AGRB_EXPORT VmaMemoryUsage get_texture_memory_usage(vk::ImageCreateInfo image_info, device &device,

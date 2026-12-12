@@ -143,7 +143,7 @@ namespace agrb
 
     inline bool create_fb_multi_image_view(fb_image &fb_image, vk::ImageViewCreateInfo &view_info, device &dev)
     {
-        assert(fb_image.view_group.size() > 0);
+        ACUL_ASSERT(fb_image.view_group.size() > 0);
         int i = 0;
         for (auto &view : fb_image.view_group)
         {
