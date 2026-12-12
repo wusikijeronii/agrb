@@ -1,6 +1,5 @@
 #include <acul/io/fs/file.hpp>
-#include <acul/io/fs/path.hpp>
-#include <acul/io/stdio.hpp>
+#include <acul/io/fs/cstdio.hpp>
 #include <acul/memory/shared_ptr.hpp>
 #include <acul/string/utils.hpp>
 #include <acul/utility.hpp>
@@ -19,7 +18,7 @@ namespace
         int compression = 5;
     };
 
-    acul::string get_stem(const acul::string &file_name) { return acul::fs::replace_extension(file_name, ""); }
+    acul::string get_stem(const acul::string &file_name) { return acul::replace_extension(file_name, ""); }
 
     struct shader_entry
     {
@@ -88,9 +87,9 @@ namespace
         acul::hashset<u64> unique_ids;
         for (const auto &path : files)
         {
-            if (acul::fs::get_extension(path) != ".spv") continue;
+            if (acul::get_extension(path) != ".spv") continue;
 
-            const acul::string file_name = acul::fs::get_filename(path);
+            const acul::string file_name = acul::get_filename(path);
             const acul::string stem = get_stem(file_name);
             const char *cursor = stem.c_str();
             unsigned long long parsed = 0;
