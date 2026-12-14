@@ -7,7 +7,7 @@
 
 namespace agrb::detail
 {
-    inline float photometric_factor(const diffuse_light &light, amal::vec3 light_to_surface)
+    inline float photometric_factor(const diffuse_light &light, amal::vec3 light_to_surface, float distance)
     {
         using vec = amal::vec3;
         const float norm = amal::length(light.direction);
@@ -23,10 +23,22 @@ namespace agrb::detail
         vec c0 = light.reference_axis - nadir * amal::dot(nadir, light.reference_axis);
         if (amal::dot(c0, c0) < 1e-8f) c0 = amal::cross(std::abs(nadir.y) < 0.9f ? vec{0, 1, 0} : vec{1, 0, 0}, nadir);
         c0 = amal::normalize(c0);
-        const float x = amal::dot(c0, light_to_surface);
-        const float y = amal::dot(amal::cross(-nadir, c0), light_to_surface);
-        const float phi = std::abs(x) + std::abs(y) < 1e-7f ? 0.f : std::atan2(y, x);
-        return light.ies_profile->candela(std::acos(cosine), phi);
+        const vec local{amal::dot(c0, light_to_surface), amal::dot(amal::cross(-nadir, c0), light_to_surface), cosine};
+        auto sample = [&](vec d) {
+            const float phi = std::abs(d.x) + std::abs(d.y) < 1e-7f ? 0.f : std::atan2(d.y, d.x);
+            return light.ies_profile->candela(std::acos(std::clamp(d.z, -1.f, 1.f)), phi);
+        };
+        if (!(light.ies_radius > 0)) return sample(local);
+        // Icosahedral quadrature with the projected variance of a uniform disk.
+        const float a = 0.4552965f, b = 0.7366852f;
+        const vec taps[] = {
+        vec(0,a,b),vec(0,-a,b),vec(0,a,-b),vec(0,-a,-b),
+        vec(a,b,0),vec(-a,b,0),vec(a,-b,0),vec(-a,-b,0),
+        vec(b,0,a),vec(b,0,-a),vec(-b,0,a),vec(-b,0,-a)};
+        const float radius = std::min(light.ies_radius / distance, 1.f);
+        float sum = 0;
+        for (const vec tap : taps) sum += sample(amal::normalize(local + tap * radius));
+        return sum / 12.f;
     }
 
     // Integral of projected solid angle over the rectangle above the receiver horizon.
@@ -73,7 +85,7 @@ namespace agrb::detail
             const vec l = center / std::sqrt(d2);
             const float cosine = amal::dot(normal, l);
             if (!(cosine > 0)) return 0;
-            const float factor = photometric_factor(light, -l) * cosine / std::max(d2, 1e-8f);
+            const float factor = photometric_factor(light, -l, std::sqrt(d2)) * cosine / std::max(d2, 1e-8f);
             return factor > 0 && (!shadows || visible(center)) ? factor : 0;
         }
         const vec u = light.half_axis_u, v = light.half_axis_v, area = amal::cross(u, v);

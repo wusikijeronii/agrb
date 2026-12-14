@@ -49,6 +49,7 @@ namespace agrb
         float inner_cos = 1, outer_cos = 0;
         // Absolute LM-63 candela times RGB intensity (color times user scale).
         std::shared_ptr<const photometric_profile> ies_profile;
+        float ies_radius = 0.f; // Metres. Zero retains the centre-direction photometry.
     };
 
     // Returns incident irradiance from a single reflection, without the receiver BRDF.

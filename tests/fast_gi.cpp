@@ -88,6 +88,11 @@ void test_fast_gi()
     if (std::abs(measure(ies) - 5.f) > .005f) throw std::runtime_error("IES peak was not absolute candela");
     ies.reference_axis = {1, 0, 0};
     if (measure(ies) > .005f) throw std::runtime_error("Rotating C0 did not rotate the bounced-light distribution");
+    ies.ies_radius = 0.3f;
+    const float spill = measure(ies);
+    ies.ies_radius = 0.1f;
+    if (!(spill > measure(ies) && measure(ies) > 0.f && spill < 2.5f))
+        throw std::runtime_error("IES angular spread should increase with emitter radius");
     auto area = light;
     area.shape = agrb::diffuse_light_shape::rectangle;
     area.half_axis_u = {0, 0, .02f};
