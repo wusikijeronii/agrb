@@ -45,19 +45,43 @@ float agrb_shadow_coverage(sampler2D depths, vec2 uv, float receiver, vec4 plane
     return mix(mix(visibility.w, visibility.z, fraction.x), mix(visibility.x, visibility.y, fraction.x), fraction.y);
 }
 
+// Average visibility along the long axis of a projected screen pixel.
+// On magnified maps use a small tent instead of a single binary comparison.
+float agrb_shadow_pixel(sampler2D depths, vec2 uv, float receiver, vec4 plane, vec2 dimensions, vec3 tile, vec2 axis)
+{
+    float width = length(axis * dimensions);
+    if (width > 1.5)
+    {
+        int count = clamp(int(ceil(width)), 4, 12);
+        float sum = 0.0;
+        for (int i = 0; i < count; ++i)
+        {
+            float t = (float(i) + 0.5) / float(count) - 0.5;
+            sum += agrb_shadow_coverage(depths, uv, receiver, plane, t * axis, dimensions, tile);
+        }
+        return sum / float(count);
+    }
+    vec2 d = 0.30 / dimensions;
+    float sum = agrb_shadow_coverage(depths, uv, receiver, plane, d, dimensions, tile)
+              + agrb_shadow_coverage(depths, uv, receiver, plane, -d, dimensions, tile)
+              + agrb_shadow_coverage(depths, uv, receiver, plane, vec2(d.x, -d.y), dimensions, tile)
+              + agrb_shadow_coverage(depths, uv, receiver, plane, vec2(-d.x, d.y), dimensions, tile);
+    return sum * 0.25;
+}
+
 // Orthographic PCSS. For an angular disk source, penumbra radius in scene units is
 // blocker-receiver distance * tan(angular radius). radius_per_depth converts that
 // distance from normalized shadow depth to UV along each fitted orthographic axis.
 // tile.xy is the integer tile coordinate, tile.z the fraction of the atlas edge.
-float agrb_directional_pcss(sampler2D depths, vec2 uv, float receiver, vec2 slope, vec2 radius_per_depth, vec2 slope_error, vec3 tile)
+float agrb_directional_pcss(sampler2D depths, vec2 uv, float receiver, vec2 slope, vec2 radius_per_depth, vec2 slope_error, vec3 tile, vec2 axis)
 {
     vec4 plane = vec4(slope, slope_error);
     vec2 dimensions = vec2(textureSize(depths, 0)) * tile.z;
-    float center_gap = agrb_shadow_gap(depths, uv, receiver, plane, vec2(0), dimensions, tile);
     vec2 search_radius = min(receiver * radius_per_depth, vec2(1));
     if (max(search_radius.x * dimensions.x, search_radius.y * dimensions.y) < 0.5)
-        return center_gap > 0.0 ? 0.0 : 1.0;
+        return agrb_shadow_pixel(depths, uv, receiver, plane, dimensions, tile, axis);
 
+    float center_gap = agrb_shadow_gap(depths, uv, receiver, plane, vec2(0), dimensions, tile);
     float gap_sum = center_gap;
     int blockers = center_gap > 0.0 ? 1 : 0;
     for (int i = 0; i < 32; i += 2)
@@ -66,15 +90,24 @@ float agrb_directional_pcss(sampler2D depths, vec2 uv, float receiver, vec2 slop
         gap_sum += gap;
         blockers += gap > 0.0 ? 1 : 0;
     }
-    if (blockers == 0) return 1.0;
-    vec2 penumbra = radius_per_depth * (gap_sum / float(blockers));
+    vec2 penumbra = radius_per_depth * (gap_sum / float(max(1, blockers)));
     if (max(penumbra.x * dimensions.x, penumbra.y * dimensions.y) < 0.5)
-        return center_gap > 0.0 ? 0.0 : 1.0;
+        return agrb_shadow_pixel(depths, uv, receiver, plane, dimensions, tile, axis);
 
     float visible = 0.0;
     for (int i = 0; i < 32; ++i)
-        visible += agrb_shadow_coverage(depths, uv, receiver, plane, penumbra * agrb_shadow_disk[i], dimensions, tile);
+    {
+        // Permute the strata to avoid coupling the pixel offset to disk radius.
+        float t = (float((i * 13) % 32) + 0.5) / 32.0 - 0.5;
+        vec2 offset = penumbra * agrb_shadow_disk[i] + axis * t;
+        visible += agrb_shadow_coverage(depths, uv, receiver, plane, offset, dimensions, tile);
+    }
     return visible / 32.0;
+}
+
+float agrb_directional_pcss(sampler2D depths, vec2 uv, float receiver, vec2 slope, vec2 radius_per_depth, vec2 slope_error, vec3 tile)
+{
+    return agrb_directional_pcss(depths, uv, receiver, slope, radius_per_depth, slope_error, tile, vec2(0));
 }
 
 float agrb_directional_pcss(sampler2D depths, vec2 uv, float receiver, vec2 slope, vec2 radius_per_depth, vec2 slope_error)

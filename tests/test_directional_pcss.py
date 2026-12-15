@@ -27,6 +27,9 @@ void main()
         float a = agrb_directional_pcss(depths, vec2(0.442, 0.5), 0.5, vec2(0), vec2(0.5));
         float b = agrb_directional_pcss(depths, vec2(0.443, 0.5), 0.5, vec2(0), vec2(0.5));
         visibility[22] = b - a;
+        // A pixel spanning eight texels covers two shadowed texels even though its center is lit.
+        visibility[23] = agrb_directional_pcss(depths, vec2(0.5 + 2.0 / 128.0, 0.5), 0.5,
+            vec2(0), vec2(0), vec2(0), vec3(0,0,1), vec2(8.0 / 128.0, 0));
     }
 }
 """
@@ -49,7 +52,7 @@ def run(amber, glslc):
             "#!amber", "SHADER compute probe SPIRV-BIN FILE probe.spv",
             "IMAGE map FORMAT R32_SFLOAT DIM_2D WIDTH 128 HEIGHT 32 DATA " + row * 32 + "END",
             "IMAGE plane FORMAT R32_SFLOAT DIM_2D WIDTH 128 HEIGHT 32 DATA " + slope_row * 32 + "END",
-            "SAMPLER closest", "BUFFER result DATA_TYPE float SIZE 23 FILL 0",
+            "SAMPLER closest", "BUFFER result DATA_TYPE float SIZE 24 FILL 0",
             "PIPELINE compute evaluate", "ATTACH probe",
             "BIND BUFFER map AS combined_image_sampler SAMPLER closest DESCRIPTOR_SET 0 BINDING 0",
             "BIND BUFFER plane AS combined_image_sampler SAMPLER closest DESCRIPTOR_SET 0 BINDING 2",
@@ -59,13 +62,14 @@ def run(amber, glslc):
             for x in range(7):
                 distance = (x - 3) / 16
                 if height == 0:
-                    # Contact falls inside a single texel, including the lit side of the edge.
-                    expected, tolerance = float(distance >= 0), 0.00001
+                    # A pixel centered on the blocker boundary is half covered.
+                    expected, tolerance = (0.5 if distance == 0 else float(distance > 0)), 0.00001
                 else:
                     expected, tolerance = disk_visibility(distance, gap * 0.5), 0.09
                 script.append(f"EXPECT result IDX {4 * (7 * height + x)} TOLERANCE {tolerance:.6f} EQ {expected:.7f}")
         script.append("EXPECT result IDX 84 EQ 1.0")
         script.append("EXPECT result IDX 88 TOLERANCE 0.001 EQ 0.008")
+        script.append("EXPECT result IDX 92 TOLERANCE 0.0001 EQ 0.75")
         (folder / "test.amber").write_text("\n".join(script) + "\n")
         subprocess.run([amber, "test.amber"], cwd=folder, check=True)
 
