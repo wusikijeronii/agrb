@@ -4,7 +4,7 @@
 // Homogeneous single scattering; world_to_shadow is an orthographic directional projection.
 vec3 agrb_directional_air(vec3 surface, vec3 origin, vec3 end_world, vec3 ray_world,
                           float optical_depth, vec3 direction_to_light, vec3 illuminance,
-                          mat4 world_to_shadow, sampler2DShadow depth_map, bool has_casters, float depth_bias)
+                          mat4 world_to_shadow, sampler2DShadow depth_map, bool has_casters, float depth_bias, float tile_scale)
 {
     float transmission = exp(-optical_depth);
     float scatter = 1.0 - transmission;
@@ -38,7 +38,13 @@ vec3 agrb_directional_air(vec3 surface, vec3 origin, vec3 end_world, vec3 ray_wo
             float weight = exp(-optical_depth*enter)*(1.0-decay);
             for (int i=0;i<steps;++i)
             {
-                float visibility = textureLod(depth_map,vec3(shadow.xy*0.5+0.5,min(1.0,shadow.z)-depth_bias),0.0);
+                vec2 uv = (shadow.xy * 0.5 + 0.5) * tile_scale;
+                if (tile_scale < 1.0)
+                {
+                    vec2 inset = 0.5 / vec2(textureSize(depth_map, 0));
+                    uv = clamp(uv, inset, tile_scale - inset);
+                }
+                float visibility = textureLod(depth_map,vec3(uv,min(1.0,shadow.z)-depth_bias),0.0);
                 scatter -= weight*(1.0-visibility);
                 shadow += step_shadow;
                 weight *= decay;
@@ -50,5 +56,13 @@ vec3 agrb_directional_air(vec3 surface, vec3 origin, vec3 end_world, vec3 ray_wo
     float cosine = clamp(dot(direction_to_light,ray_world),-1.0,1.0);
     float phase = (1.0-g*g)/(12.56637061*pow(1.0+g*g-2.0*g*cosine,1.5));
     return surface*transmission + illuminance*(max(0.0,scatter)*albedo*phase);
+}
+
+vec3 agrb_directional_air(vec3 surface, vec3 origin, vec3 end_world, vec3 ray_world,
+                          float optical_depth, vec3 direction_to_light, vec3 illuminance,
+                          mat4 world_to_shadow, sampler2DShadow depth_map, bool has_casters, float depth_bias)
+{
+    return agrb_directional_air(surface, origin, end_world, ray_world, optical_depth, direction_to_light,
+                                illuminance, world_to_shadow, depth_map, has_casters, depth_bias, 1.0);
 }
 #endif

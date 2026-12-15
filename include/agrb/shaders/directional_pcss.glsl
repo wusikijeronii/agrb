@@ -17,40 +17,43 @@ const vec2 agrb_shadow_disk[32] = vec2[](
 );
 
 // Compare at the actual texel center, correcting depth variation across a planar receiver.
-float agrb_shadow_gap(sampler2D depths, vec2 uv, float receiver, vec4 plane, vec2 offset, vec2 dimensions)
+float agrb_shadow_gap(sampler2D depths, vec2 uv, float receiver, vec4 plane, vec2 offset, vec2 dimensions, vec3 tile)
 {
     vec2 tap = uv + offset;
     if (any(lessThan(tap, vec2(0))) || any(greaterThanEqual(tap, vec2(1)))) return 0.0;
     ivec2 texel = ivec2(floor(tap * dimensions));
     vec2 actual_offset = (vec2(texel) + 0.5) / dimensions - uv;
     float receiver_depth = clamp(receiver + dot(plane.xy, actual_offset) - dot(plane.zw, abs(actual_offset)), 0.0, 1.0);
-    return max(receiver_depth - texelFetch(depths, texel, 0).r, 0.0);
+    return max(receiver_depth - texelFetch(depths, texel + ivec2(tile.xy * dimensions), 0).r, 0.0);
 }
 
 // Blend four binary tests within the actual texel footprint. Gather returns
 // (x0,y1), (x1,y1), (x1,y0), (x0,y0); correct each receiver depth at its own texel center.
-float agrb_shadow_coverage(sampler2D depths, vec2 uv, float receiver, vec4 plane, vec2 offset, vec2 dimensions)
+float agrb_shadow_coverage(sampler2D depths, vec2 uv, float receiver, vec4 plane, vec2 offset, vec2 dimensions, vec3 tile)
 {
     vec2 tap = uv + offset;
     if (any(lessThan(tap, -0.5 / dimensions)) || any(greaterThan(tap, 1.0 + 0.5 / dimensions))) return 1.0;
+    // Keep the entire 2x2 gather inside this cascade.
+    if (tile.z < 1.0 && any(greaterThan(abs(tap - 0.5), 0.5 - 0.5 / dimensions))) return 1.0;
     vec2 fraction = fract(tap * dimensions - 0.5);
     vec2 low = offset - fraction / dimensions;
     vec2 high = low + 1.0 / dimensions;
     vec4 dx = vec4(low.x, high.x, high.x, low.x);
     vec4 dy = vec4(high.y, high.y, low.y, low.y);
     vec4 reference = clamp(receiver + plane.x * dx + plane.y * dy - plane.z * abs(dx) - plane.w * abs(dy), 0.0, 1.0);
-    vec4 visibility = vec4(lessThanEqual(reference, textureGather(depths, tap, 0)));
+    vec4 visibility = vec4(lessThanEqual(reference, textureGather(depths, (tile.xy + tap) * tile.z, 0)));
     return mix(mix(visibility.w, visibility.z, fraction.x), mix(visibility.x, visibility.y, fraction.x), fraction.y);
 }
 
 // Orthographic PCSS. For an angular disk source, penumbra radius in scene units is
 // blocker-receiver distance * tan(angular radius). radius_per_depth converts that
 // distance from normalized shadow depth to UV along each fitted orthographic axis.
-float agrb_directional_pcss(sampler2D depths, vec2 uv, float receiver, vec2 slope, vec2 radius_per_depth, vec2 slope_error)
+// tile.xy is the integer tile coordinate, tile.z the fraction of the atlas edge.
+float agrb_directional_pcss(sampler2D depths, vec2 uv, float receiver, vec2 slope, vec2 radius_per_depth, vec2 slope_error, vec3 tile)
 {
     vec4 plane = vec4(slope, slope_error);
-    vec2 dimensions = vec2(textureSize(depths, 0));
-    float center_gap = agrb_shadow_gap(depths, uv, receiver, plane, vec2(0), dimensions);
+    vec2 dimensions = vec2(textureSize(depths, 0)) * tile.z;
+    float center_gap = agrb_shadow_gap(depths, uv, receiver, plane, vec2(0), dimensions, tile);
     vec2 search_radius = min(receiver * radius_per_depth, vec2(1));
     if (max(search_radius.x * dimensions.x, search_radius.y * dimensions.y) < 0.5)
         return center_gap > 0.0 ? 0.0 : 1.0;
@@ -59,7 +62,7 @@ float agrb_directional_pcss(sampler2D depths, vec2 uv, float receiver, vec2 slop
     int blockers = center_gap > 0.0 ? 1 : 0;
     for (int i = 0; i < 32; i += 2)
     {
-        float gap = agrb_shadow_gap(depths, uv, receiver, plane, search_radius * agrb_shadow_disk[i], dimensions);
+        float gap = agrb_shadow_gap(depths, uv, receiver, plane, search_radius * agrb_shadow_disk[i], dimensions, tile);
         gap_sum += gap;
         blockers += gap > 0.0 ? 1 : 0;
     }
@@ -70,8 +73,13 @@ float agrb_directional_pcss(sampler2D depths, vec2 uv, float receiver, vec2 slop
 
     float visible = 0.0;
     for (int i = 0; i < 32; ++i)
-        visible += agrb_shadow_coverage(depths, uv, receiver, plane, penumbra * agrb_shadow_disk[i], dimensions);
+        visible += agrb_shadow_coverage(depths, uv, receiver, plane, penumbra * agrb_shadow_disk[i], dimensions, tile);
     return visible / 32.0;
+}
+
+float agrb_directional_pcss(sampler2D depths, vec2 uv, float receiver, vec2 slope, vec2 radius_per_depth, vec2 slope_error)
+{
+    return agrb_directional_pcss(depths, uv, receiver, slope, radius_per_depth, slope_error, vec3(0,0,1));
 }
 
 float agrb_directional_pcss(sampler2D depths, vec2 uv, float receiver, vec2 slope, vec2 radius_per_depth)
