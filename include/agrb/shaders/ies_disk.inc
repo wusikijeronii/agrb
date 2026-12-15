@@ -1,0 +1,27 @@
+// Equal-weight unit disk samples shared by CPU and GLSL. Relaxed against
+// projected disk quantiles along 128 axes to avoid repeated rows and columns.
+// Zero centroid and mean squared radius 1/2 preserve the angular footprint.
+vec2(-0.1480588f, 0.0193689f),
+vec2(0.1355577f, -0.2152915f),
+vec2(0.0787993f, 0.2834068f),
+vec2(-0.3276199f, -0.2883296f),
+vec2(0.4297875f, -0.0118394f),
+vec2(-0.3551211f, 0.3085933f),
+vec2(-0.0167243f, -0.5248700f),
+vec2(0.3879684f, 0.3707384f),
+vec2(-0.5928328f, -0.0610451f),
+vec2(0.4864206f, -0.3688355f),
+vec2(-0.1135750f, 0.5948137f),
+vec2(-0.4652517f, -0.6221323f),
+vec2(0.7684424f, 0.1335592f),
+vec2(-0.6849635f, 0.4044394f),
+vec2(0.2117091f, -0.7719502f),
+vec2(0.3650449f, 0.7272273f),
+vec2(-0.7770455f, -0.4253356f),
+vec2(0.8600470f, -0.2236876f),
+vec2(-0.4878753f, 0.7425926f),
+vec2(-0.1985535f, -0.8799671f),
+vec2(0.7426658f, 0.5157948f),
+vec2(-0.8964512f, 0.0776860f),
+vec2(0.5885182f, -0.6829122f),
+vec2(0.0091116f, 0.8979755f)

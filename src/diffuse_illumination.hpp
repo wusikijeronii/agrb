@@ -29,16 +29,19 @@ namespace agrb::detail
             return light.ies_profile->candela(std::acos(std::clamp(d.z, -1.f, 1.f)), phi);
         };
         if (!(light.ies_radius > 0)) return sample(local);
-        // Icosahedral quadrature with the projected variance of a uniform disk.
-        const float a = 0.4552965f, b = 0.7366852f;
-        const vec taps[] = {
-        vec(0,a,b),vec(0,-a,b),vec(0,a,-b),vec(0,-a,-b),
-        vec(a,b,0),vec(-a,b,0),vec(a,-b,0),vec(-a,-b,0),
-        vec(b,0,a),vec(b,0,-a),vec(-b,0,a),vec(-b,0,-a)};
+        // Match the apparent disk in local_ies_candela, in the light's C0 frame.
+        using vec2 = amal::vec2;
+        const vec2 taps[] = {
+#include <agrb/shaders/ies_disk.inc>
+        };
+        const float radial = std::sqrt(local.x * local.x + local.y * local.y);
+        const vec2 h = radial > 1e-6f ? vec2{local.x, local.y} / radial : vec2{1, 0};
+        const vec k{(cosine - 1.f) * h.x, (cosine - 1.f) * h.y, -radial};
         const float radius = std::min(light.ies_radius / distance, 1.f);
+        const vec du = (vec{1, 0, 0} + k * h.x) * radius, dv = (vec{0, 1, 0} + k * h.y) * radius;
         float sum = 0;
-        for (const vec tap : taps) sum += sample(amal::normalize(local + tap * radius));
-        return sum / 12.f;
+        for (const vec2 tap : taps) sum += sample(amal::normalize(local + du * tap.x + dv * tap.y));
+        return sum / float(std::size(taps));
     }
 
     // Integral of projected solid angle over the rectangle above the receiver horizon.
