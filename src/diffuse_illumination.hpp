@@ -88,7 +88,15 @@ namespace agrb::detail
             const vec l = center / std::sqrt(d2);
             const float cosine = amal::dot(normal, l);
             if (!(cosine > 0)) return 0;
-            const float factor = photometric_factor(light, -l, std::sqrt(d2)) * cosine / std::max(d2, 1e-8f);
+            float factor = cosine / std::max(d2, 1e-8f);
+            if (light.range > 0.f)
+            {
+                const float t = d2 / (light.range * light.range);
+                if (t >= 1.f) return 0.f;
+                factor *= (1.f - t*t) * (1.f - t*t);
+            }
+            if (light.shape != diffuse_light_shape::point || light.ies_profile)
+                factor *= photometric_factor(light, -l, std::sqrt(d2));
             return factor > 0 && (!shadows || visible(center)) ? factor : 0;
         }
         const vec u = light.half_axis_u, v = light.half_axis_v, area = amal::cross(u, v);

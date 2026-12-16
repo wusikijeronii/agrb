@@ -64,7 +64,7 @@ namespace agrb
             vec direct{0.0f};
             for (const auto &light : lights)
             {
-                if (!light.distant && (light.shape != diffuse_light_shape::point || light.ies_profile))
+                if (!light.distant && (light.shape != diffuse_light_shape::point || light.ies_profile || light.range > 0.f))
                 {
                     const float lux = detail::extended_illuminance(light, p, t.normal, true, [&](vec delta) {
                         const float len = amal::length(delta);

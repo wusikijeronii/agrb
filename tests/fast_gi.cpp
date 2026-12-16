@@ -64,6 +64,12 @@ void test_fast_gi()
         fast.bake(std::span(&source, 1));
         return result(fast).x / open.x;
     };
+    auto finite = light;
+    finite.range = .45f;
+    if (measure(finite) != 0.f) throw std::runtime_error("Light leaked beyond its range");
+    finite.range = 1.f;
+    if (std::abs(measure(finite) - .9375f * .9375f) > .005f)
+        throw std::runtime_error("Point range attenuation differs from direct PBR");
     auto spot = light;
     spot.shape = agrb::diffuse_light_shape::spot;
     spot.direction = {-1, 0, 0};
