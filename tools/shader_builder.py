@@ -10,6 +10,7 @@ Parses env + manifest YAML files and generates (per namespace):
 from __future__ import annotations
 
 import argparse
+from itertools import product
 import re
 import shlex
 import sys
@@ -47,6 +48,7 @@ class StageDesc:
     src: str
     variants: list[StageVariant]
     compiler_flags: list[str]
+    groups: dict[str, list[StageVariant]] | None = None
 
 
 @dataclass
@@ -189,6 +191,10 @@ def parse_variants(raw_variants: Any) -> dict[str, list[str]]:
     def add_variant(name: str, value: Any) -> None:
         if not isinstance(name, str) or not name:
             raise ShaderBuildError(f"Variant key must be non-empty string, got: {name!r}")
+        if name in result:
+            raise ShaderBuildError(f"Duplicate variant '{name}'")
+        if len(result) >= 24:
+            raise ShaderBuildError("Only 24 feature bits fit below the shader stage")
         result[name] = normalize_compiler_flags(value)
 
     if isinstance(raw_variants, dict):
@@ -296,6 +302,35 @@ def normalize_stage_variants(raw: Any) -> list[StageVariant]:
     raise ShaderBuildError("stage.variants must be map or list")
 
 
+def expand_groups(raw: Any) -> tuple[dict[str, list[StageVariant]], list[StageVariant]]:
+    """One choice per independent group. Keep related flags in a single choice."""
+    if not isinstance(raw, dict) or not raw:
+        raise ShaderBuildError("variant_groups must be a non-empty map")
+    groups = {}
+    used = set()
+    for name, options in raw.items():
+        key = sanitize_token(str(name))
+        choices = normalize_stage_variants(options)
+        if key in groups or not choices:
+            raise ShaderBuildError(f"Invalid or duplicate variant group '{name}'")
+        labels = {sanitize_token(c.label) for c in choices}
+        masks = {frozenset(c.variant_names) for c in choices}
+        if len(labels) != len(choices) or len(masks) != len(choices):
+            raise ShaderBuildError(f"Duplicate label or mask in group '{name}'")
+        flags = set().union(*masks)
+        if used.intersection(flags):
+            raise ShaderBuildError(f"Feature shared between independent groups at '{name}'")
+        used.update(flags)
+        groups[key] = choices
+    variants = []
+    for combination in product(*groups.values()):
+        label = "_".join(c.label for c in combination if c.variant_names)
+        variants.append(StageVariant(label or "single", [v for c in combination for v in c.variant_names]))
+    if len({sanitize_token(v.label) for v in variants}) != len(variants):
+        raise ShaderBuildError("Duplicate combined shader variant label")
+    return groups, variants
+
+
 def normalize_stages(raw_stages: Any) -> list[StageDesc]:
     if not isinstance(raw_stages, list):
         raise ShaderBuildError("Shader 'stages' must be list")
@@ -319,11 +354,19 @@ def normalize_stages(raw_stages: Any) -> list[StageDesc]:
         if not isinstance(src, str) or not src:
             raise ShaderBuildError(f"Stage '{stage_name}' missing non-empty 'src'")
 
+        groups = None
+        if "variant_groups" in cfg:
+            if "variants" in cfg:
+                raise ShaderBuildError("Choose either variants or variant_groups")
+            groups, variants = expand_groups(cfg["variant_groups"])
+        else:
+            variants = normalize_stage_variants(cfg.get("variants"))
         stages.append(
             StageDesc(
                 stage=stage_name,
                 src=src,
-                variants=normalize_stage_variants(cfg.get("variants")),
+                variants=variants,
+                groups=groups,
                 compiler_flags=normalize_compiler_flags(cfg.get("compiler_flags")),
             )
         )
@@ -576,6 +619,18 @@ def generate_header(path: Path, namespace: str, variant_bits: dict[str, int], sh
             stage_value = STAGE_CODE[stage.stage] << 24
             id_value = shader.shader_id << 32
 
+            if stage.groups:
+                prefix = f"{macro_prefix}{shader_tok}_{stage_tok}"
+                lines.append(f"#define {prefix}_BASE_ID 0x{id_value | stage_value:016X}ULL")
+                for group, choices in stage.groups.items():
+                    for choice in choices:
+                        bits = 0
+                        for name in choice.variant_names:
+                            if name not in bit_by_name:
+                                raise ShaderBuildError(f"Unknown variant '{name}' in {group}")
+                            bits |= bit_by_name[name]
+                        label = sanitize_token(choice.label)
+                        lines.append(f"#define {prefix}_MASK_{group}_{label} 0x{bits:06X}ULL")
             if stage.variants:
                 for variant in stage.variants:
                     macro = f"{macro_prefix}{shader_tok}_{stage_tok}_{sanitize_token(variant.label)}"

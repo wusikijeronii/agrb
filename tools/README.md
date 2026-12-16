@@ -74,6 +74,36 @@ stages:
       compiler_flags: ["-DLOCAL_OPTION"]
 ```
 
+Use `variant_groups` to compile one choice from each independent group.
+For example, the following fragment stage generates six binaries. The
+adaptive choice always includes MSAA.
+
+```yaml
+stages:
+  - fs:
+      src: "scene/deferred.frag"
+      variant_groups:
+        lighting:
+          - general: []
+          - shadow: [sun_shadow]
+        samples:
+          - single: []
+          - ms: [multisampled]
+          - adaptive: [multisampled, adaptive_msaa]
+```
+
+For a shader named `deferred` in `scene`, combine
+`AS_SCENE_DEFERRED_FS_BASE_ID`, `AS_SCENE_DEFERRED_FS_MASK_LIGHTING_SHADOW`
+and `AS_SCENE_DEFERRED_FS_MASK_SAMPLES_ADAPTIVE` with bitwise OR. This
+gives the same ID as `AS_SCENE_DEFERRED_FS_SHADOW_ADAPTIVE`.
+Empty choices contribute no suffix. The all-empty combination is named
+`single`. Each feature belongs to one group. Put mutually dependent
+features together. Keep explicit `variants` for sparse combinations.
+
+The environment assigns the low 24 bits in declaration order. Append
+new flags to keep existing IDs stable. The next eight bits identify the
+stage and the upper 32 bits identify the shader.
+
 Environment layout:
 - `includes`
 - `source_dir`
