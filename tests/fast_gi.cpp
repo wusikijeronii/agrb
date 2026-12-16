@@ -55,6 +55,11 @@ void test_fast_gi()
           std::abs(open.x - reference) < .5f * std::abs(baseline.x - reference) && open.y == 0 && open.z == 0))
         throw std::runtime_error(
             "Exact triangle visibility did not recover the reference light through a subcell aperture");
+    std::vector<agrb::diffuse_light> many(320, light);
+    for (auto &source : many) source.intensity *= 1.f / many.size();
+    fast.bake(many);
+    if (std::abs(result(fast).x - open.x) > 1e-4f * open.x)
+        throw std::runtime_error("Large light list was truncated during GI bake");
     auto stronger = light;
     stronger.intensity *= 2.f;
     fast.bake(std::span(&stronger, 1));

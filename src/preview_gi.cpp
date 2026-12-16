@@ -384,7 +384,6 @@ namespace agrb
 
     void preview_gi_grid::bake(std::span<const diffuse_light> lights, diffuse_bake_observer observer, void *context)
     {
-        if (lights.size() > max_lights) throw std::length_error("Too many preview GI lights");
         const bool new_geometry = _fast && !_fast->tree;
         if (new_geometry)
         {
