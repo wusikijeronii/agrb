@@ -133,6 +133,25 @@ void test_fast_gi()
         }
     if (std::abs(measure(area) - float(dense * .25)) > .002f)
         throw std::runtime_error("Nearby rectangle disagrees with dense independent integration");
+    // A cached solve after editing one source must match a cold solve with
+    // the same ordered lights, including when a different source takes its slot.
+    std::array mixed{light, area, spot};
+    fast.bake(mixed);
+    auto check_relight = [&] {
+        auto cold = scene.grid(agrb::diffuse_gi_quality::fast);
+        cold.bake(mixed);
+        fast.bake(mixed);
+        if (cold.data() != fast.data()) throw std::runtime_error("Stale Fast GI after a local light edit");
+    };
+    mixed[0].position_or_direction.x += .3f;
+    check_relight();
+    mixed[1].intensity = {0, 0, 0};
+    check_relight();
+    std::swap(mixed[1], mixed[2]);
+    check_relight();
+    mixed = {light, area, spot};
+    check_relight();
+    fast.bake(illumination);
     // Add an opaque triangle pair after a successful solve; all previously visible segments must be invalidated.
     const size_t old = scene.triangles.size();
     scene.rectangle(1, -.055f, .055f, -1, 1, vec{0});

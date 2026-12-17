@@ -1,6 +1,7 @@
 #include <agrb/preview_gi.hpp>
 #include <amal/common.hpp>
 #include <amal/geometric.hpp>
+#include <algorithm>
 #include <cmath>
 #include <future>
 #include <limits>
@@ -132,9 +133,36 @@ namespace agrb
         // Area-integrated emission per occupied orientation bin. Allocate only if a mesh emits.
         std::vector<vec> emission;
         std::optional<detail::visibility> tree;
-        // One byte per probe for donors active during the last lighting solve. The
-        // mapping is stable for a fixed mesh and independent of the light intensities.
-        std::unordered_map<size_t, std::vector<unsigned char>> visibility;
+        // Keep recently displaced donors too. Moving a light can change importance
+        // strata back and forth without changing any probe-to-surface segment.
+        struct probe_visibility
+        {
+            std::vector<unsigned char> samples;
+            size_t last_used = 0;
+        };
+        size_t solve = 0;
+        std::unordered_map<size_t, probe_visibility> visibility;
+
+        // Unit-intensity illuminance at a fixed donor, before material response.
+        // Changes to colour and power therefore need no new visibility queries.
+        struct light_cache
+        {
+            diffuse_light source{};
+            std::unordered_map<size_t, float> lux;
+
+            void prepare(const diffuse_light &next)
+            {
+                const auto &s = source;
+                if (s.position_or_direction != next.position_or_direction || s.distant != next.distant ||
+                    s.shape != next.shape || s.direction != next.direction || s.reference_axis != next.reference_axis ||
+                    s.half_axis_u != next.half_axis_u || s.half_axis_v != next.half_axis_v ||
+                    s.inner_cos != next.inner_cos || s.outer_cos != next.outer_cos || s.range != next.range ||
+                    s.ies_radius != next.ies_radius || s.ies_profile != next.ies_profile || lux.size() > 1024)
+                    lux.clear();
+                source = next;
+            }
+        };
+        std::vector<light_cache> direct;
 
         bool blocked(vec from, vec to) const
         {
@@ -279,6 +307,7 @@ namespace agrb
             if (emits && _fast->emission.empty()) _fast->emission.resize(6 * _surfaces.size(), vec{0});
             _fast->tree.reset();
             _fast->visibility.clear();
+            _fast->direct.clear();
             const vec ab = p[1] - p[0], ac = p[2] - p[0];
             _fast->triangles.push_back({p[0], ab, ac, normal, 0.5f * amal::length(amal::cross(ab, ac))});
         }
@@ -488,30 +517,47 @@ namespace agrb
             }
             return false;
         };
+        if (_fast)
+        {
+            // Bound cache memory independently of the number of scene lights.
+            _fast->direct.resize(std::min<size_t>(lights.size(), 32));
+            for (size_t i = 0; i < _fast->direct.size(); ++i) _fast->direct[i].prepare(lights[i]);
+        }
+        auto illuminance = [&](const patch &patch, const diffuse_light &light, bool shadows) {
+            if (!light.distant && (light.shape != diffuse_light_shape::point || light.ies_profile || light.range > 0.f))
+            {
+                return detail::extended_illuminance(
+                    light, _origin + patch.p * _cell_size, patch.normal, shadows,
+                    [&](vec delta_m) { return !blocked(patch.visibility_origin, patch.p + delta_m / _cell_size); });
+            }
+            const vec delta = light.distant ? light.position_or_direction
+                                          : light.position_or_direction - (_origin + patch.p * _cell_size);
+            const float d2 = amal::dot(delta, delta);
+            if (!(d2 > 1e-14f) || !std::isfinite(d2)) return 0.f;
+            const vec l = delta / std::sqrt(d2);
+            const float cosine = amal::dot(l, patch.normal);
+            if (cosine <= 0) return 0.f;
+            // The shadow ray cannot encounter scene geometry outside the grid.
+            const float reach = std::min(std::sqrt(d2) / _cell_size, 2.0f * (max_axis_cells + 4));
+            const vec end = patch.p + l * (light.distant ? 2.0f * (max_axis_cells + 4) : reach);
+            if (shadows && blocked(patch.visibility_origin, end)) return 0.f;
+            return cosine / (light.distant ? 1.0f : d2);
+        };
         auto illuminate = [&](const patch &patch, bool shadows) {
             vec sum{0.0f};
-            for (const auto &light : lights)
+            for (size_t i = 0; i < lights.size(); ++i)
             {
-                if (!light.distant && (light.shape != diffuse_light_shape::point || light.ies_profile || light.range > 0.f))
+                const auto &light = lights[i];
+                float lux;
+                if (shadows && _fast && i < _fast->direct.size())
                 {
-                    const float lux = detail::extended_illuminance(
-                        light, _origin + patch.p * _cell_size, patch.normal, shadows,
-                        [&](vec delta_m) { return !blocked(patch.visibility_origin, patch.p + delta_m / _cell_size); });
-                    sum += light.intensity * lux;
-                    continue;
+                    auto &cache = _fast->direct[i].lux;
+                    auto it = cache.find(patch.id);
+                    if (it == cache.end()) it = cache.emplace(patch.id, illuminance(patch, light, true)).first;
+                    lux = it->second;
                 }
-                const vec delta = light.distant ? light.position_or_direction
-                                              : light.position_or_direction - (_origin + patch.p * _cell_size);
-                const float d2 = amal::dot(delta, delta);
-                if (!(d2 > 1e-14f) || !std::isfinite(d2)) continue;
-                const vec l = delta / std::sqrt(d2);
-                const float cosine = amal::dot(l, patch.normal);
-                if (cosine <= 0) continue;
-                // The shadow ray cannot encounter scene geometry outside the grid.
-                const float reach = std::min(std::sqrt(d2) / _cell_size, 2.0f * (max_axis_cells + 4));
-                const vec end = patch.p + l * (light.distant ? 2.0f * (max_axis_cells + 4) : reach);
-                if (shadows && blocked(patch.visibility_origin, end)) continue;
-                sum += light.intensity * (cosine / (light.distant ? 1.0f : d2));
+                else lux = illuminance(patch, light, shadows);
+                sum += light.intensity * lux;
             }
             // Lambertian emission L contributes exitance pi*L. The transport kernel
             // divides by pi for both reflected and self-emitted diffuse power.
@@ -575,16 +621,24 @@ namespace agrb
 
         if (_fast)
         {
-            decltype(_fast->visibility) current;
+            ++_fast->solve;
+            auto &history = _fast->visibility;
             for (auto &patch : donors)
             {
-                auto &cache = current[patch.id];
-                if (auto old = _fast->visibility.find(patch.id); old != _fast->visibility.end())
-                    cache = std::move(old->second);
-                else cache.resize(_surfaces.size());
-                patch.visibility = cache.data();
+                auto &entry = history[patch.id];
+                entry.last_used = _fast->solve;
+                if (entry.samples.empty()) entry.samples.resize(_surfaces.size());
+                patch.visibility = entry.samples.data();
             }
-            _fast->visibility = std::move(current);
+            if (history.size() > 2 * sample_limit)
+            {
+                std::vector<std::pair<size_t, size_t>> ages;
+                for (const auto &[id, entry] : history)
+                    if (entry.last_used != _fast->solve) ages.emplace_back(entry.last_used, id);
+                std::sort(ages.begin(), ages.end());
+                const size_t excess = history.size() - 2 * sample_limit;
+                for (size_t i = 0; i < excess; ++i) history.erase(ages[i].second);
+            }
         }
         auto integrate = [&](size_t begin, size_t end) {
             for (size_t i = begin; i < end; ++i)
