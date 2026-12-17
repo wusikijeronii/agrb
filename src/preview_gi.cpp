@@ -2,12 +2,14 @@
 #include <amal/common.hpp>
 #include <amal/geometric.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <future>
 #include <limits>
 #include <numbers>
 #include <optional>
 #include <stdexcept>
+#include <thread>
 #include <unordered_map>
 #include "diffuse_illumination.hpp"
 #include "diffuse_visibility.hpp"
@@ -694,11 +696,26 @@ namespace agrb
         if (_fast && _surfaces.size() >= 1024 && !donors.empty())
         {
             const size_t count = _surfaces.size();
-            std::array<std::future<void>, 3> jobs;
-            for (unsigned i = 0; i < 3; ++i)
-                jobs[i] = std::async(std::launch::async, integrate, count * i / 4, count * (i + 1) / 4);
-            integrate(3 * count / 4, count);
-            for (auto &job : jobs) job.get();
+            // Visibility misses and occupied probes vary by region. Distribute short
+            // contiguous runs so a single expensive slab cannot hold up the bake.
+            constexpr size_t batch = 64;
+            constexpr unsigned max_workers = 8;
+            // Leave headroom for the editor and avoid extra launches for small grids.
+            const unsigned limit = count < 4096 ? 4u : max_workers;
+            const unsigned workers = std::clamp(std::thread::hardware_concurrency() / 2, 1u, limit);
+            std::atomic<size_t> next{0};
+            auto work = [&] {
+                for (;;)
+                {
+                    const size_t first = next.fetch_add(batch, std::memory_order_relaxed);
+                    if (first >= count) break;
+                    integrate(first, std::min(first + batch, count));
+                }
+            };
+            std::array<std::future<void>, max_workers - 1> jobs;
+            for (unsigned i = 1; i < workers; ++i) jobs[i - 1] = std::async(std::launch::async, work);
+            work();
+            for (unsigned i = 1; i < workers; ++i) jobs[i - 1].get();
         }
         else integrate(0, _surfaces.size());
     }
